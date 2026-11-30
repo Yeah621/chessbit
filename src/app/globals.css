@@ -1,0 +1,242 @@
+@import "tailwindcss";
+@plugin "tailwindcss-animate";
+
+@variant dark (&:is(.dark *));
+
+/*
+ * Design tokens.
+ *
+ * A refined, low-glare dark theme by default (a soft near-black rather than
+ * pure black — long review sessions should stay easy on the eyes) with an
+ * indigo/violet brand accent, plus a full light theme. Classification
+ * colors live here too as CSS variables (mirroring
+ * lib/analysis/classification-style.ts) so both JS and pure-CSS surfaces —
+ * the board, the graph — can reference the same palette.
+ */
+@theme {
+  --font-display: var(--font-fraunces), "Iowan Old Style", serif;
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SFMono-Regular", monospace;
+
+  /* The board's own palette is independent of the app's light/dark theme,
+     same as every serious chess site — people pick a board color separate
+     from their UI theme. */
+  --color-board-light: #e8e4d6;
+  --color-board-dark: #74876f;
+}
+
+:root {
+  color-scheme: light;
+
+  --bg: #faf9f6;
+  --bg-elevated: #ffffff;
+  --bg-elevated-2: #f1efe8;
+  --bg-overlay: rgba(23, 22, 18, 0.45);
+  --ink: #18181b;
+  --ink-muted: #6b6d76;
+  --ink-faint: #9a9ca3;
+  --border: #e6e3da;
+  --border-strong: #d5d1c4;
+
+  --accent: #6d5ef0;
+  --accent-strong: #5a4bdb;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(109, 94, 240, 0.1);
+
+  --felt: #1e9e63;
+  --danger: #d33f3f;
+  --danger-soft: rgba(211, 63, 63, 0.1);
+  --warning: #c98a1f;
+
+  --last-move-tint: rgba(109, 94, 240, 0.22);
+  --select-tint: rgba(109, 94, 240, 0.32);
+  --legal-dot: rgba(30, 28, 20, 0.28);
+  --check-tint: rgba(211, 63, 63, 0.45);
+
+  box-sizing: border-box;
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  color-scheme: dark;
+
+  --bg: #0c0d11;
+  --bg-elevated: #14151b;
+  --bg-elevated-2: #1b1d25;
+  --bg-overlay: rgba(5, 5, 8, 0.6);
+  --ink: #ecedf2;
+  --ink-muted: #93969f;
+  --ink-faint: #5b5e68;
+  --border: #23252e;
+  --border-strong: #2e313d;
+
+  --accent: #8b7cf6;
+  --accent-strong: #a396ff;
+  --accent-ink: #0c0d11;
+  --accent-soft: rgba(139, 124, 246, 0.16);
+
+  --felt: #34d399;
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --warning: #e8b339;
+
+  --last-move-tint: rgba(139, 124, 246, 0.24);
+  --select-tint: rgba(139, 124, 246, 0.36);
+  --legal-dot: rgba(236, 237, 242, 0.34);
+  --check-tint: rgba(239, 68, 68, 0.5);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-elevated: var(--bg-elevated);
+  --color-bg-elevated-2: var(--bg-elevated-2);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-felt: var(--felt);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Visible keyboard focus everywhere, styled with the accent rather than the
+   browser default blue, but never removed. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Thin, quiet scrollbars for the move list and dialog panels. */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* A gentle shimmer for skeleton/loading placeholders (the board before its
+   first size measurement, the graph before analysis exists). */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.shimmer {
+  background-image: linear-gradient(
+    100deg,
+    var(--bg-elevated-2) 30%,
+    var(--border-strong) 45%,
+    var(--bg-elevated-2) 60%
+  );
+  background-size: 250% 100%;
+  animation: shimmer 2.2s ease-in-out infinite;
+}
+
+/* Soft, slow pulse for "still analyzing this" affordances — deliberately
+   calmer than Tailwind's default animate-pulse. */
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.animate-soft-pulse {
+  animation: soft-pulse 1.8s ease-in-out infinite;
+}
+
+/* Board-size slider (board-controls.tsx) — a plain <input type="range">
+   restyled to match the app's own tokens rather than each browser's
+   default widget; -webkit-/-moz- rules must stay in separate rule blocks
+   since a browser drops an entire selector list it doesn't recognize. */
+.board-size-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  outline: none;
+  cursor: pointer;
+}
+.board-size-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.board-size-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+.board-size-slider:disabled::-webkit-slider-thumb {
+  background: var(--ink-faint);
+}
+.board-size-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--bg-elevated);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.board-size-slider::-moz-range-thumb:hover {
+  transform: scale(1.15);
+}
+.board-size-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}

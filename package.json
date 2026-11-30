@@ -1,0 +1,50 @@
+{
+  "name": "chess-analysis-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal chess game analysis tool, styled after Chess.com's Game Review.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "test": "tsx --test src/lib/analysis/terminal-position.test.ts src/lib/analysis/board-safety.test.ts src/lib/analysis/classification-rules.test.ts src/lib/analysis/depth-and-deepen.test.ts src/lib/analysis/lichess-parity.test.ts src/lib/analysis/game-phases.test.ts src/lib/analysis/game-stats.test.ts src/lib/analysis/deep-search.test.ts src/lib/chess/analysis-store.test.ts src/lib/analysis/eval-graph-geometry.test.ts src/lib/analysis/pgn-export.test.ts src/lib/analysis/deep-search-progress.test.ts",
+    "postinstall": "node scripts/copy-stockfish.mjs"
+  },
+  "dependencies": {
+    "next": "^15.4.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "chess.js": "^1.0.0",
+    "react-chessboard": "^5.0.0",
+    "zustand": "^5.0.0",
+    "framer-motion": "^12.0.0",
+    "stockfish": "^19.0.0",
+    "class-variance-authority": "^0.7.0",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^2.5.0",
+    "lucide-react": "^0.462.0",
+    "@radix-ui/react-tabs": "^1.1.0",
+    "@radix-ui/react-label": "^2.1.0",
+    "@radix-ui/react-slot": "^1.1.0",
+    "@radix-ui/react-dialog": "^1.1.0",
+    "@radix-ui/react-tooltip": "^1.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "tailwindcss": "^4.0.0",
+    "@tailwindcss/postcss": "^4.0.0",
+    "tailwindcss-animate": "^1.0.7",
+    "postcss": "^8.4.47",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "^15.4.0",
+    "@eslint/eslintrc": "^3.1.0",
+    "tsx": "^4.20.0"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  }
+}
