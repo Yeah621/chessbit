@@ -1,66 +1,65 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
 import { CLASSIFICATION_STYLES } from "@/lib/analysis/classification-style";
 import {
   analysedExtent,
-  areaPath,
-  buildGraphPoints,
-  curvePath,
   graphLayout,
   phaseBands,
   positionAtX,
+  smoothAreaPath,
   xAt,
   yAt,
+  buildGraphPoints,
   type GraphPoint,
 } from "@/lib/analysis/eval-graph-geometry";
-import { PHASE_LABEL, divideGame, type GameDivision } from "@/lib/analysis/game-phases";
+import { divideGame, type GameDivision } from "@/lib/analysis/game-phases";
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
 import { useGameStore } from "@/lib/chess/game-store";
+import { stopPlayback } from "@/lib/chess/playback";
 import { useElementWidth } from "@/lib/use-element-width";
 import type { MoveClassification } from "@/types/chess";
 
-/** The same two colours as the eval bar, so the graph reads as the bar laid on its side. */
-const WHITE_FILL = "#f1ede2";
-const BLACK_FILL = "#26241f";
+/** The white area; the plate behind it is the dark `--g0`, so the line between them is the evaluation. */
+const WHITE_FILL = "#f4f4f4";
+const MARKER_COLOR = "#81b64c";
 
 export const EVAL_GRAPH_HEIGHT = 112;
 
-/** Only the labels that explain a swing get a dot — every move would be noise (same set as "Key moments"). */
+/** Labels worth a dot on the line: the moments the game turned on. */
 const DOTTED = new Set<MoveClassification>(["brilliant", "great", "mistake", "blunder", "miss"]);
 
-/** A phase name is only written when its band is wide enough to hold it. */
-const MIN_BAND_WIDTH_FOR_LABEL = 64;
+/** The plate fills the whole box; no padding. */
+const PADDING = { x: 0, top: 0, bottom: 0 } as const;
 
 export interface EvalGraphViewProps {
+  /** One point per plotted position (see buildGraphPoints). */
   points: readonly GraphPoint[];
-  /** The game's last position (= its number of plies): the right edge of the plot. */
+  /** The last position of the whole game, which sets the x scale (so the curve grows from the left during a scan). */
   lastPosition: number;
-  /** Where the opening / middlegame / endgame begin; null draws no phase markers. */
+  /** The game's phase division, for the faint separators; null hides them. */
   division: GameDivision | null;
-  /** The position on the board right now (0 = the start). */
+  /** The position shown on the board: 0 = start, i = after ply i. */
   currentPosition: number;
-  /** Pixel width of the graph (measured by the caller). */
   width: number;
   height?: number;
-  /** A click or tap on the graph, as a position index. */
   onSelectPosition?: (position: number) => void;
-  /** Start with this position hovered (for static previews and tests). */
+  /** Starts the pointer-hover readout at this position — for the static preview and tests. */
   initialHover?: number | null;
 }
 
 /**
- * The evaluation graph: White's win probability over the game, drawn as the
- * eval bar laid on its side — light under the curve is White's share, the dark
- * above it Black's. Phase names along the top, a dot on every brilliant, great,
- * mistake, miss and blunder, the position on the board marked, and the point
- * under the pointer described in the header (move, engine score, label) —
- * including "M3" for a mate, which a numeric axis could not say.
+ * The evaluation graph: White's winning chances over the game, drawn as a
+ * smooth white area on a dark plate — whoever the line favors is the color
+ * that fills that side. Dots mark brilliant / great moves and the errors; a
+ * green marker follows the position on the board. Hovering (or pressing and
+ * dragging, on a touch screen) shows a tooltip for the position under the
+ * pointer, and dragging scrubs through the game.
  *
- * Presentational: everything arrives as props, so it can be previewed and
- * tested without the stores (EvalGraph below connects it).
+ * Presentational: everything is a prop, so it can be rendered on its own.
+ * <EvalGraph> below wires it to the stores.
  */
 export function EvalGraphView({
   points,
@@ -73,162 +72,159 @@ export function EvalGraphView({
   initialHover = null,
 }: EvalGraphViewProps) {
   const clipId = `eval-plate-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const tipRef = useRef<HTMLDivElement | null>(null);
+  const scrubbing = useRef(false);
+  const [scrub, setScrub] = useState(false);
   const [hover, setHover] = useState<number | null>(initialHover);
-  const layout = useMemo(() => graphLayout(width, height), [width, height]);
 
-  const curve = useMemo(() => curvePath(layout, points, lastPosition), [layout, points, lastPosition]);
-  const area = useMemo(() => areaPath(layout, points, lastPosition), [layout, points, lastPosition]);
+  const layout = useMemo(() => graphLayout(width, height, PADDING), [width, height]);
+  const area = useMemo(() => smoothAreaPath(layout, points, lastPosition), [layout, points, lastPosition]);
   const extent = useMemo(() => analysedExtent(layout, points, lastPosition), [layout, points, lastPosition]);
-  const bands = useMemo(() => (division ? phaseBands(layout, division, lastPosition) : []), [layout, division, lastPosition]);
+  const bands = useMemo(
+    () => (division ? phaseBands(layout, division, lastPosition) : []),
+    [layout, division, lastPosition]
+  );
 
   const lastPlotted = points.length - 1;
+  const clampedCurrent = Math.min(currentPosition, lastPlotted);
+  const currentPoint = points[clampedCurrent];
   const described = points[Math.min(hover ?? currentPosition, lastPlotted)] ?? null;
-  const describedStyle = described?.classification ? CLASSIFICATION_STYLES[described.classification] : null;
-  const plateWidth = layout.right - layout.left;
-  const plateHeight = layout.bottom - layout.top;
 
   function positionOf(event: { clientX: number; currentTarget: Element }): number {
     const box = event.currentTarget.getBoundingClientRect();
     return Math.min(positionAtX(layout, event.clientX - box.left, lastPosition), lastPlotted);
   }
 
-  const markerX = xAt(layout, currentPosition, lastPosition);
-  const currentPoint = points[currentPosition];
-  const hoverPoint = hover !== null ? points[hover] : undefined;
+  const markerX = xAt(layout, clampedCurrent, lastPosition);
+  const markerY = currentPoint ? yAt(layout, currentPoint.whiteWinPercent) : layout.midY;
+  const hoverX = hover !== null ? xAt(layout, Math.min(hover, lastPlotted), lastPosition) : null;
+
+  // The tooltip hangs above the hovered position but never past either edge.
+  const tipHalf = (tipRef.current?.offsetWidth ?? 110) / 2;
+  const tipX = Math.max(tipHalf + 4, Math.min(width - tipHalf - 4, hoverX ?? markerX));
+  const tipMove = described ? (described.position === 0 ? "Posisi awal" : described.moveText) : "";
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex min-h-[18px] items-baseline justify-between gap-3 px-0.5">
-        <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--ink-faint)]">Evaluation</h3>
-        {described && (
-          <p className="flex min-w-0 items-baseline gap-2 text-xs text-[var(--ink-muted)]">
-            <span className="truncate font-mono">{described.moveText}</span>
-            <span className="font-mono font-semibold tabular-nums text-[var(--ink)]">{described.evalText}</span>
-            {describedStyle && (
-              <span className="hidden shrink-0 sm:inline" style={{ color: describedStyle.color }}>
-                {describedStyle.label}
-              </span>
-            )}
-          </p>
-        )}
-      </div>
-
-      <svg
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label={`Evaluation graph: White's winning chances over ${Math.max(0, lastPlotted)} analysed moves. Click a point to jump to that move.`}
-        className="block cursor-pointer touch-pan-y select-none"
-        onPointerMove={(event: { clientX: number; currentTarget: Element }) => setHover(positionOf(event))}
-        onPointerDown={(event: { clientX: number; currentTarget: Element }) => setHover(positionOf(event))}
-        onPointerLeave={() => setHover(null)}
-        onClick={(event: { clientX: number; currentTarget: Element }) => onSelectPosition?.(positionOf(event))}
-      >
+    <div
+      className={`chart-box${scrub ? " scrubbing" : ""}`}
+      style={{ width, height }}
+      role="slider"
+      tabIndex={0}
+      aria-label="Grafik evaluasi. Geser untuk pindah langkah"
+      aria-valuemin={0}
+      aria-valuemax={Math.max(0, lastPlotted)}
+      aria-valuenow={clampedCurrent}
+      aria-valuetext={
+        currentPoint ? `${currentPoint.position === 0 ? "Posisi awal" : currentPoint.moveText}, ${currentPoint.evalText}` : undefined
+      }
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        scrubbing.current = true;
+        setScrub(true);
+        const position = positionOf(event);
+        setHover(position);
+        onSelectPosition?.(position);
+      }}
+      onPointerMove={(event) => {
+        const position = positionOf(event);
+        setHover(position);
+        if (scrubbing.current) onSelectPosition?.(position);
+      }}
+      onPointerUp={() => {
+        scrubbing.current = false;
+        setScrub(false);
+      }}
+      onPointerCancel={() => {
+        scrubbing.current = false;
+        setScrub(false);
+        setHover(null);
+      }}
+      onPointerLeave={() => {
+        if (!scrubbing.current) setHover(null);
+      }}
+    >
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block select-none" aria-hidden="true">
         <defs>
           <clipPath id={clipId}>
-            <rect x={layout.left} y={layout.top} width={plateWidth} height={plateHeight} rx={8} />
+            <rect x={layout.left} y={layout.top} width={layout.right - layout.left} height={layout.bottom - layout.top} />
           </clipPath>
         </defs>
-
-        {/* Phase names, above the plot */}
-        {bands.map(
-          (band) =>
-            band.x2 - band.x1 >= MIN_BAND_WIDTH_FOR_LABEL && (
-              <text
-                key={band.phase}
-                x={band.labelX}
-                y={11}
-                textAnchor="middle"
-                fontSize={9}
-                letterSpacing="0.08em"
-                fill="var(--ink-faint)"
-              >
-                {PHASE_LABEL[band.phase].toUpperCase()}
-              </text>
-            )
-        )}
-
         <g clipPath={`url(#${clipId})`}>
-          {/* Not analysed yet: neutral. Analysed: dark (Black's share) with White's share in light over it. */}
-          <rect x={layout.left} y={layout.top} width={plateWidth} height={plateHeight} fill="var(--bg-elevated-2)" />
+          <rect x={layout.left} y={layout.top} width={layout.right - layout.left} height={layout.bottom - layout.top} fill="var(--p3)" />
           {extent && (
-            <rect x={extent.x1} y={layout.top} width={Math.max(0, extent.x2 - extent.x1)} height={plateHeight} fill={BLACK_FILL} />
+            <rect
+              x={extent.x1}
+              y={layout.top}
+              width={Math.max(0, extent.x2 - extent.x1)}
+              height={layout.bottom - layout.top}
+              fill="var(--g0)"
+            />
           )}
           {area && <path d={area} fill={WHITE_FILL} />}
-
-          {/* The 50% line and the phase boundaries */}
-          <line x1={layout.left} x2={layout.right} y1={layout.midY} y2={layout.midY} stroke="#8f8a7a" strokeOpacity={0.7} strokeWidth={1} strokeDasharray="3 3" />
-          {bands.slice(1).map((band) => (
-            <line
-              key={band.phase}
-              x1={band.x1}
-              x2={band.x1}
-              y1={layout.top}
-              y2={layout.bottom}
-              stroke="#8f8a7a"
-              strokeOpacity={0.8}
-              strokeWidth={1}
-              strokeDasharray="2 3"
-            />
-          ))}
-
-          {curve && <path d={curve} fill="none" stroke="#8f8a7a" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" />}
         </g>
-        <rect x={layout.left} y={layout.top} width={plateWidth} height={plateHeight} rx={8} fill="none" stroke="var(--border-strong)" />
-
-        {/* The labels that explain a swing */}
+        <line
+          x1={layout.left}
+          x2={layout.right}
+          y1={layout.midY}
+          y2={layout.midY}
+          stroke="#999"
+          strokeDasharray="2 3"
+          opacity={0.6}
+        />
+        {bands.slice(1).map((band) => (
+          <line
+            key={band.phase}
+            x1={band.x1}
+            x2={band.x1}
+            y1={layout.top}
+            y2={layout.bottom}
+            stroke="#999"
+            strokeDasharray="2 3"
+            opacity={0.5}
+          />
+        ))}
         {points.map(
           (point) =>
             point.classification &&
             DOTTED.has(point.classification) && (
               <circle
                 key={point.position}
+                className="graph-dot"
+                style={{ animationDelay: `${(0.3 + (point.position / Math.max(lastPosition, 1)) * 0.6).toFixed(2)}s` }}
                 cx={xAt(layout, point.position, lastPosition)}
                 cy={yAt(layout, point.whiteWinPercent)}
-                r={3.5}
+                r={3.6}
                 fill={CLASSIFICATION_STYLES[point.classification].color}
-                stroke="var(--bg-elevated)"
-                strokeWidth={1.5}
+                stroke="#fff"
+                strokeWidth={1.2}
               />
             )
         )}
-
-        {/* The position on the board */}
-        <line x1={markerX} x2={markerX} y1={layout.top} y2={layout.bottom} stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="3 3" />
-        {currentPoint && (
-          <circle
-            cx={markerX}
-            cy={yAt(layout, currentPoint.whiteWinPercent)}
-            r={4.5}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth={2}
-          />
+        {hoverX !== null && (
+          <line x1={hoverX} x2={hoverX} y1={layout.top} y2={layout.bottom} stroke="#8d96ab" strokeOpacity={0.9} strokeDasharray="2 2" pointerEvents="none" />
         )}
-
-        {/* The point under the pointer: a ring, so a label's dot underneath stays visible */}
-        {hoverPoint && hover !== currentPosition && (
-          <g pointerEvents="none">
-            <line
-              x1={xAt(layout, hoverPoint.position, lastPosition)}
-              x2={xAt(layout, hoverPoint.position, lastPosition)}
-              y1={layout.top}
-              y2={layout.bottom}
-              stroke="var(--ink-muted)"
-              strokeWidth={1}
-            />
-            <circle
-              cx={xAt(layout, hoverPoint.position, lastPosition)}
-              cy={yAt(layout, hoverPoint.whiteWinPercent)}
-              r={5.5}
-              fill="none"
-              stroke="var(--ink)"
-              strokeWidth={1.5}
-            />
-          </g>
-        )}
+        <g className="graph-marker" style={{ transform: `translateX(${markerX}px)` }}>
+          <line x1={0} x2={0} y1={layout.top} y2={layout.bottom} stroke={MARKER_COLOR} strokeWidth={1.6} />
+        </g>
+        <circle
+          className="graph-marker"
+          r={4}
+          cx={0}
+          cy={0}
+          fill={MARKER_COLOR}
+          stroke="#fff"
+          strokeWidth={1.5}
+          style={{ transform: `translate(${markerX}px, ${markerY}px)` }}
+        />
       </svg>
+      <div ref={tipRef} className="graph-tip" style={{ left: tipX }} aria-hidden="true">
+        {described && (
+          <>
+            <b>{tipMove}</b>
+            <span>{described.evalText}</span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -240,29 +236,25 @@ export function EvalGraph() {
   const currentMoveIndex = useGameStore((s) => s.currentMoveIndex);
   const goToPly = useGameStore((s) => s.goToPly);
   const result = useAnalysisStore((s) => s.result);
-
   const [containerRef, width] = useElementWidth<HTMLDivElement>();
 
+  // Plotted only for a result that belongs to THIS game; a stale result from
+  // the previously loaded game is never drawn over a new one.
   const points = useMemo(() => {
     if (!isAnalysisCurrent(result, gameId, moveList) || !result) return [];
     return buildGraphPoints(result.moves);
   }, [result, gameId, moveList]);
 
-  // Computed from the whole game, not from how much of it has been analysed, so the
-  // phase markers stay where they are while a review is still running.
   const division = useMemo(
     () => (moveList.length > 0 ? divideGame([startFen, ...moveList.map((entry) => entry.fen)]) : null),
     [startFen, moveList]
   );
 
-  // The measured container is ALWAYS rendered (the empty state goes inside it): the width
-  // observer attaches once, when this component mounts, so a container that only appeared
-  // after the first results arrived would never be measured and the graph would stay blank.
   return (
     <div ref={containerRef} className="w-full">
       {points.length < 2 ? (
-        <div className="flex h-28 w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--border)] text-center">
-          <p className="text-xs text-[var(--ink-muted)]">The evaluation graph appears once analysis starts.</p>
+        <div className="flex h-28 w-full items-center justify-center rounded-xl border border-dashed border-[var(--bd)] text-center">
+          <p className="px-4 text-[12px] text-[var(--mu)]">Grafik evaluasi muncul setelah analisis dimulai.</p>
         </div>
       ) : (
         width > 0 && (
@@ -272,7 +264,10 @@ export function EvalGraph() {
             division={division}
             currentPosition={currentMoveIndex + 1}
             width={width}
-            onSelectPosition={(position) => goToPly(position - 1)}
+            onSelectPosition={(position) => {
+              stopPlayback();
+              goToPly(position - 1);
+            }}
           />
         )
       )}

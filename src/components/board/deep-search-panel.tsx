@@ -84,7 +84,7 @@ function StageBars({
     <div
       className="flex gap-1"
       role="progressbar"
-      aria-label="Deep search progress"
+      aria-label="Progres pencarian mendalam"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(overall * 100)}
@@ -136,10 +136,10 @@ export function DeepSearchView({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex min-h-[18px] items-baseline justify-between gap-3 px-0.5">
-        <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--ink-faint)]">Deep search</h3>
+        <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--ink-faint)]">Pencarian mendalam</h3>
         {move && (
           <span className="text-xs tabular-nums text-[var(--ink-muted)]">
-            verdict at depth <span className="font-mono font-semibold text-[var(--ink)]">{move.depth}</span>
+            vonis pada depth <span className="font-mono font-semibold text-[var(--ink)]">{move.depth}</span>
           </span>
         )}
       </div>
@@ -167,11 +167,11 @@ export function DeepSearchView({
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
                 <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[var(--ink)]">
                   <Loader2 className="size-3.5 animate-spin text-[var(--accent)]" />
-                  {stageIndex > 0 ? `Stage ${stageIndex} of ${stageCount} · depth ${stageDepth}` : "Starting the engine…"}
+                  {stageIndex > 0 ? `Tahap ${stageIndex} dari ${stageCount} · depth ${stageDepth}` : "Memulai mesin…"}
                 </span>
                 {live && (
                   <span className="whitespace-nowrap text-[var(--ink-muted)]">
-                    {live.role === "before" ? "before the move" : "after the move"}
+                    {live.role === "before" ? "sebelum langkah" : "setelah langkah"}
                   </span>
                 )}
               </div>
@@ -187,14 +187,14 @@ export function DeepSearchView({
               <div className="flex items-center justify-between gap-2">
                 {elsewhere ? (
                   <button onClick={onShowMove} className="text-xs font-medium text-[var(--accent)] hover:underline">
-                    Show this move on the board
+                    Tampilkan langkah ini di papan
                   </button>
                 ) : (
                   <span />
                 )}
                 <Button variant="ghost" size="sm" onClick={onStop}>
                   <StopIcon className="size-3" />
-                  Stop
+                  Berhenti
                 </Button>
               </div>
             </div>
@@ -204,20 +204,20 @@ export function DeepSearchView({
                 <div className="flex flex-col gap-2 rounded-2xl bg-[var(--bg-elevated-2)] px-3.5 py-3 text-xs">
                   <p className="text-[var(--ink-muted)]">
                     {status === "done"
-                      ? `Searched to depth ${completedDepth}.`
-                      : `Stopped at depth ${completedDepth} — the finished stages are kept.`}
+                      ? `Dicari sampai depth ${completedDepth}.`
+                      : `Berhenti di depth ${completedDepth} — tahap yang selesai tetap disimpan.`}
                   </p>
                   {changed && startClassification ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <ClassificationBadge classification={startClassification} size={18} className="text-xs" />
-                      <span aria-label="became" className="text-[var(--ink-faint)]">
+                      <span aria-label="menjadi" className="text-[var(--ink-faint)]">
                         →
                       </span>
                       <ClassificationBadge classification={move.classification} size={18} className="text-xs" />
                     </div>
                   ) : (
                     <p className="text-[var(--ink)]">
-                      Verdict unchanged:{" "}
+                      Vonis tidak berubah:{" "}
                       <span className="font-medium" style={{ color: CLASSIFICATION_STYLES[move.classification].color }}>
                         {CLASSIFICATION_STYLES[move.classification].label}
                       </span>
@@ -237,7 +237,7 @@ export function DeepSearchView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="mr-1 flex items-center gap-1 text-xs text-[var(--ink-muted)]">
                       <Search className="size-3" />
-                      Search to depth
+                      Cari sampai depth
                     </span>
                     {targets.map((target) => (
                       <Button
@@ -246,7 +246,7 @@ export function DeepSearchView({
                         size="sm"
                         disabled={blocked}
                         onClick={() => onSearch?.(target)}
-                        aria-label={`Search this move to depth ${target}`}
+                        aria-label={`Cari langkah ini sampai depth ${target}`}
                         className="min-w-11 px-3 tabular-nums"
                       >
                         {target}
@@ -255,13 +255,13 @@ export function DeepSearchView({
                   </div>
                   <p className="px-0.5 text-[11px] leading-snug text-[var(--ink-faint)]">
                     {blocked
-                      ? "The game review is running — Deep Search can start when it finishes."
-                      : "Searches the positions before and after this move deeper, stage by stage, and re-judges the move after each one. Depth 32 and up can take minutes in the browser; Stop keeps what has finished."}
+                      ? "Review partai sedang berjalan — Pencarian Mendalam bisa dimulai setelah selesai."
+                      : "Mencari posisi sebelum dan sesudah langkah ini lebih dalam, tahap demi tahap, dan menilai ulang langkahnya setiap tahap. Depth 32 ke atas bisa memakan waktu beberapa menit di browser; Berhenti menyimpan hasil yang sudah selesai."}
                   </p>
                 </div>
               ) : (
                 <p className="px-0.5 text-xs text-[var(--ink-muted)]">
-                  This move is already searched as deep as Deep Search goes.
+                  Langkah ini sudah dicari sedalam batas Pencarian Mendalam.
                 </p>
               )}
             </div>
@@ -309,8 +309,8 @@ export function DeepSearchPanel() {
 
   // (Without a review there is no card at all, see below, so these are the only two reasons left.)
   let emptyText: string | undefined;
-  if (shownPly < 0) emptyText = "Pick a move on the board or in the move list, then search it deeper.";
-  else if (!analysed) emptyText = "This move has not been analysed yet.";
+  if (shownPly < 0) emptyText = "Pilih sebuah langkah di papan atau di daftar langkah, lalu cari lebih dalam.";
+  else if (!analysed) emptyText = "Langkah ini belum dianalisis.";
 
   const move: DeepSearchMoveView | null = analysed
     ? {
@@ -326,7 +326,7 @@ export function DeepSearchPanel() {
   if (!current || current.moves.length === 0) return null;
 
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] p-4">
+    <div className="sub-card">
       <DeepSearchView
         move={move}
         emptyText={emptyText}

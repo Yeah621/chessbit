@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useGameStore } from "./game-store";
+import { stopPlayback, togglePlayback } from "./playback";
 
 /**
  * True when the currently focused element is a text-editing or
@@ -26,7 +27,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * once at the workspace root so it works regardless of which panel has
  * focus, except while the person is actually typing or operating another
  * control with its own arrow-key behavior (see isTypingTarget above).
- * Modified combos (Cmd/Ctrl/Alt+Arrow — browser/OS history navigation,
+ * F flips the board and Space starts / stops auto-play. Esc leaves an open
+ * "what if" line. Modified combos (Cmd/Ctrl/Alt+Arrow — browser/OS history navigation,
  * word-jump, etc.) are left alone rather than intercepted.
  */
 export function useKeyboardNavigation() {
@@ -34,28 +36,56 @@ export function useKeyboardNavigation() {
   const stepForward = useGameStore((s) => s.stepForward);
   const goToStart = useGameStore((s) => s.goToStart);
   const goToEnd = useGameStore((s) => s.goToEnd);
+  const exitVariation = useGameStore((s) => s.exitVariation);
+  const flipBoard = useGameStore((s) => s.flipBoard);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (isTypingTarget(event.target)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // While a dialog (the import sheet) is open the board behind it is not
+      // the thing being operated.
+      if (document.querySelector('[role="dialog"]')) return;
 
       switch (event.key) {
         case "ArrowLeft":
           event.preventDefault();
+          stopPlayback();
           stepBackward();
           break;
         case "ArrowRight":
           event.preventDefault();
+          stopPlayback();
           stepForward();
           break;
         case "Home":
           event.preventDefault();
+          stopPlayback();
           goToStart();
           break;
         case "End":
           event.preventDefault();
+          stopPlayback();
           goToEnd();
+          break;
+        case "f":
+        case "F":
+          event.preventDefault();
+          flipBoard();
+          break;
+        case " ":
+          // A focused button keeps its own Space = press behavior.
+          if (event.target instanceof HTMLElement && event.target.closest("button, a, [role='tab']")) break;
+          event.preventDefault();
+          togglePlayback();
+          break;
+        case "Escape":
+          // Back from a "what if" line to the game. Does nothing (and so does
+          // not swallow the key from dialogs) when no line is open.
+          if (useGameStore.getState().variation) {
+            event.preventDefault();
+            exitVariation();
+          }
           break;
         default:
           break;
@@ -64,5 +94,5 @@ export function useKeyboardNavigation() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [stepBackward, stepForward, goToStart, goToEnd]);
+  }, [stepBackward, stepForward, goToStart, goToEnd, exitVariation, flipBoard]);
 }

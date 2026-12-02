@@ -5,22 +5,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium tracking-[-0.01em] transition-all duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 disabled:active:scale-100 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]",
+  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap text-sm font-semibold transition-all duration-150 disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-[var(--accent)] text-[var(--accent-ink)] shadow-[0_1px_0_rgba(255,255,255,0.12)_inset,0_6px_16px_-8px_var(--accent)] hover:bg-[var(--accent-strong)]",
-        outline:
-          "border border-[var(--border-strong)] bg-transparent text-[var(--ink)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]",
-        ghost: "text-[var(--ink-muted)] hover:bg-[var(--bg-elevated-2)] hover:text-[var(--ink)]",
-        subtle: "bg-[var(--bg-elevated-2)] text-[var(--ink)] hover:bg-[var(--border-strong)]/70",
+        // The design's green "keycap": it presses in on click.
+        default:
+          "bg-[var(--fl)] text-white shadow-[0_2px_0_color-mix(in_srgb,var(--fl)_55%,#000)] hover:brightness-110 active:translate-y-0.5 active:shadow-none",
+        outline: "border border-[var(--p3)] bg-[var(--pn)] text-[var(--tx)] hover:bg-[var(--p2)]",
+        ghost: "text-[var(--mu)] hover:bg-[var(--p2)] hover:text-[var(--tx)]",
+        subtle: "bg-[var(--p3)] text-[var(--tx)] hover:brightness-95",
         danger: "bg-[var(--danger)] text-white hover:opacity-90",
       },
       size: {
-        default: "h-10 rounded-full px-5",
-        sm: "h-8 rounded-full px-3.5 text-[13px]",
-        lg: "h-11 rounded-full px-7 text-[15px]",
-        icon: "h-9 w-9 rounded-full",
+        default: "h-10 rounded-[10px] px-4",
+        sm: "h-8 rounded-[8px] px-3 text-[13px]",
+        lg: "h-11 rounded-[12px] px-6 text-[15px]",
+        icon: "h-9 w-9 rounded-[10px]",
       },
     },
     defaultVariants: {

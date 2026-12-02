@@ -1,3 +1,33 @@
+# ChessLens — chess game review
+
+> **Redesign note.** The whole presentation layer was replaced with the
+> ChessLens design (`ChessLens_Game_Review_3.html`); the analysis engine,
+> stores and logic underneath are the original ones. The text further down was
+> written for the earlier "Ply" interface, so names such as `GameInputPanel`,
+> `ClassificationSummary` or `PositionExplorer` now live in the files below.
+>
+> | Design element | Where it lives |
+> |---|---|
+> | Header, view settings, sound, PGN download | `components/app-header.tsx`, `view-settings.tsx`, `pgn-actions.ts` |
+> | Board, badge, check glow, capture ring, swipe | `components/board/chess-board.tsx` (still react-chessboard: drag, tap-to-move, "what if") |
+> | Eval bar, player rows (captures, clock, accuracy) | `eval-bar.tsx`, `player-row.tsx` |
+> | Controls, auto-play, floating quick controls | `board-controls.tsx`, `quick-controls.tsx`, `lib/chess/playback.ts` |
+> | Coach card, engine status | `coach-card.tsx`, `engine-strip.tsx` |
+> | Tabs: Ringkasan / Langkah / Engine / Fase | `review-panel.tsx`, `summary-tab.tsx`, `move-list.tsx`, `engine-tab.tsx`, `phases-tab.tsx` |
+> | Graph, time per move, tables, key moments | `eval-graph.tsx`, `time-chart.tsx`, `result-tables.tsx`, `key-moments.tsx` |
+> | Import sheet (PGN / FEN / Chess.com / Lichess) | `components/import-modal.tsx` |
+> | Tokens and every style | `app/globals.css` |
+>
+> New pure logic, with tests: `lib/chess/captured.ts` (piece trays), `pgn-clocks.ts`
+> (`[%clk]` clocks, time per move), `game-info.ts` (names, date, time control,
+> opening), `lib/analysis/phase-grade.ts`. Seven piece sets and the move/capture
+> sounds are under `public/` (`public/pieces/README.md` has a licence note).
+>
+> Parts of the design that are not engine data: "Perkiraan rating" is the
+> design's rough read of accuracy (400 + 15 × accuracy), not a Stockfish rating,
+> and the win-chance bar has no draw segment because the review does not
+> produce draw odds.
+
 # Ply — chess game analysis
 
 A premium, adaptive-depth chess game review tool in the spirit of
@@ -82,6 +112,74 @@ found real gaps in my own tests, which are now closed.
   model) and opening names (the book here knows positions, not names).
 
 ## Latest changes
+
+**Alternative moves ("What if") and red squares on right-click.**
+
+*What if.* Play a move the game did not play (drag it, or tap the piece and
+then the square) and the board opens a side line beside the game, as in
+Chess.com's Game Review. A panel appears above the move list with the line as a
+row of clickable moves, a verdict on each move you try (the same labels and
+symbols as the game's own moves), the engine's two best lines for the position
+on the board, **Retry** and **Play best** after an error, and **Back to game**.
+
+- The game is never touched. Before this change a different move cut the move
+  list at that point and threw away the review of every later ply; now the move
+  list, the graph, the accuracy and the PGN export stay exactly as they were.
+  Moves on a *blank* board (New game, or a bare FEN) still extend the main line,
+  and can be taken back, since there is no game there to protect; going back and
+  trying something else there opens a side line too.
+- If the move you play *is* the game's next move, the board just steps onto it.
+- Leaving the line: **Back to game**, **Esc**, clicking any move of the game, or
+  stepping back past the line's first move (← at the branch point goes one step
+  back along the game). Home goes to the start of the game, End to the end of
+  the line you are in. The move list shows a dashed outline on the move the line
+  branches from.
+- How the moves are judged: by `buildMove`, the very function the game review
+  uses (win-percent loss, the same thresholds, "Miss" aware of the move into the
+  branch point). The engine is its own Stockfish worker, started only when a
+  line is open and stopped when it closes, searching every position of the line
+  to depth 16 (`WHATIF_DEPTH`; the position on the board first). A move is
+  labelled only once both positions around it have finished searching, so a
+  label never flickers. Positions the game review already searched at least that
+  deep are reused; finished searches are kept by FEN, so stepping out and back
+  in is instant.
+- Limits, on purpose: one line at a time (no variations inside variations);
+  closing a line forgets its moves (not its evaluations); lines are not written
+  into the annotated PGN; Deep Search, the graph and Game Insights are about the
+  game, not the line. Chess.com's coach also *comments* on the move in words;
+  this shows the label, the best move and the engine lines.
+
+*Red squares.* Right-click a square to mark it, again to remove the mark.
+Marks belong to one position: a left click on the board or any move to another
+position clears them. A right-click *drag* is left to the board (arrows). The
+browser's context menu no longer opens over the board. The square under the
+pointer is worked out from the pointer position and the board's own geometry
+(`board-geometry.ts`) rather than from an event the board component reports,
+so it does not depend on react-chessboard's right-click callback.
+
+Tests: `npm test` runs 255 tests, 43 of them new (`variation.test.ts`: what a
+move on the board does; `game-store.variation.test.ts`: the same through the real
+store with real moves, navigation, take back, blank boards;
+`variation-runner.test.ts`: searching in order, stopping without a stale result,
+reuse of the review, the cache, judging from finished searches only;
+`board-geometry.test.ts`: pixel to square in both orientations). Each was checked
+by breaking the code on purpose and seeing it fail. In Chromium the real components
+(store, board, controls, move list, panel, engine host, `StockfishClient`) ran a
+scripted session with real mouse and keyboard events: right-click on/off, right-drag,
+left click clearing, marks dropped on navigation, opening a line, "Judging…" then the
+verdict, Retry, Play best, walking and leaving the line by every route, and 240 queued
+arrow presses inside a line with no console errors.
+
+What that does not prove: the board there was a stand-in for react-chessboard
+and chess.js was a minimal stand-in (the unit tests that play moves were run against
+it here; on your machine `npm test` uses the real chess.js, and the moves in them are
+plain opening moves that behave the same). The right-click mapping assumes the board
+fills the square container it sits in and that mouse events reach it, as they do for
+a normal DOM board; I could not run the real library. If right-click does nothing on
+the real board, or the red square lands one square off, that is the first thing to
+look at (`handleBoardMouseUp` in `chess-board.tsx`). The engine in the browser run
+was a scripted fake, so the depth-16 timing on real Stockfish WASM is untested; if
+verdicts take too long, lower `WHATIF_DEPTH` in `variation-analysis.ts`.
 
 **Console error: "Maximum update depth exceeded" (blamed on `goToPly`).**
 A development-only warning from React; it never appears in a production build.

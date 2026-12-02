@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const res = await fetch(
-      `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${MAX_GAMES}&pgnInJson=true`,
+      `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${MAX_GAMES}&pgnInJson=true&clocks=true`,
       { headers: { Accept: "application/x-ndjson" } }
     );
     if (res.status === 404) {
@@ -86,6 +86,7 @@ export async function GET(request: NextRequest) {
         result,
         endTime: createdAt !== null ? Math.floor(createdAt / 1000) : null,
         timeClass: typeof g.speed === "string" ? g.speed : null,
+        rated: typeof g.rated === "boolean" ? g.rated : null,
         url: gameId ? `https://lichess.org/${gameId}` : null,
       });
     }

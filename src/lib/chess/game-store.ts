@@ -4,7 +4,15 @@ import { create } from "zustand";
 import { Chess, type Square } from "chess.js";
 
 import type { BoardOrientation, GameSource, MoveListEntry } from "@/types/chess";
+import { parsePgnClocks, type PlyClocks } from "./pgn-clocks";
 import { sampleGames } from "./sample-games";
+import {
+  routeMove,
+  setVariationCursor,
+  takeBackInVariation,
+  variationFen,
+  type Variation,
+} from "./variation";
 
 export const START_FEN =
   "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -60,6 +68,15 @@ function extractGame(loaded: Chess): { startFen: string; moveList: MoveListEntry
   return { startFen, moveList };
 }
 
+/**
+ * A board with no game on it to protect — blank, or set up from a bare FEN —
+ * may have moves played straight onto its main line. A loaded game (PGN or
+ * sample) may not: anything else the person plays goes into a "what if" line.
+ */
+function isFreePlay(source: GameSource | null, moveCount: number): boolean {
+  return source === "new-game" || source === "fen" || moveCount === 0;
+}
+
 interface GameState {
   /** Changes every time a new game is loaded (PGN/FEN/sample/new game) —
    *  see newGameId(). Does not change when branching off with makeMove,
@@ -67,14 +84,23 @@ interface GameState {
   gameId: string;
   startFen: string;
   moveList: MoveListEntry[];
-  /** -1 = start position; otherwise the index into moveList of the ply being viewed. */
+  /** -1 = start position; otherwise the index into moveList of the ply being viewed.
+   *  While a "what if" line is open (see `variation`) this stays on the ply the
+   *  line branches from, so the move list and graph keep pointing at it. */
   currentMoveIndex: number;
+  /** The position on the board — the game's, or the what-if line's when one is open. */
   currentFen: string;
+  /** The open "what if" line (Chess.com's alternative move), if any. It sits
+   *  beside the game and never changes it. */
+  variation: Variation | null;
   orientation: BoardOrientation;
   source: GameSource | null;
   gameLabel: string | null;
   /** The tags of the PGN the game was loaded from (Event, White, Date, ...); empty for any other source. */
   headers: Record<string, string>;
+  /** Seconds on the mover's clock after each ply of `moveList`, read from the PGN's
+   *  [%clk] comments; empty when the PGN carries none (or any other source). */
+  clocks: PlyClocks;
   loadError: string | null;
 
   loadPgn: (pgn: string) => void;
@@ -82,17 +108,30 @@ interface GameState {
   loadSample: (id: string) => void;
   newGame: () => void;
 
+  /** Jumps to a ply of the game itself — which closes any open "what if" line. */
   goToPly: (index: number) => void;
   stepBackward: () => void;
   stepForward: () => void;
+  /** Always the start of the game (closing any "what if" line). */
   goToStart: () => void;
+  /** The end of the line being viewed: the what-if line's last move while one is open. */
   goToEnd: () => void;
   flipBoard: () => void;
 
-  /** Plays a move from the position currently being viewed, branching off
-   *  (truncating) any moves after it — lets you explore "what if" lines
-   *  while reviewing a loaded game. Returns false for an illegal move. */
+  /** Plays a move from the position on the board. If it is the game's next
+   *  move the board just steps onto it; otherwise it opens (or continues) a
+   *  "what if" line beside the game — the game and its review are never
+   *  cut. Only a board with no game on it (blank or bare FEN) is extended
+   *  directly. Returns false for an illegal move. */
   makeMove: (from: Square, to: Square, promotion?: string) => boolean;
+  /** Moves within the open "what if" line (-1 = its branch point). */
+  goToVariationPly: (cursor: number) => void;
+  /** Closes the "what if" line and returns to the game position it branched from. */
+  exitVariation: () => void;
+  /** Takes back the last move played (and any after the cursor in a "what if"
+   *  line). Returns false when there is nothing that may be taken back — a
+   *  loaded game's own moves never are. */
+  takeBack: () => boolean;
 
   clearError: () => void;
 }
@@ -103,15 +142,17 @@ export const useGameStore = create<GameState>()((set, get) => ({
   moveList: [],
   currentMoveIndex: -1,
   currentFen: START_FEN,
+  variation: null,
   orientation: "white",
   source: null,
   gameLabel: null,
   headers: {},
+  clocks: [],
   loadError: null,
 
   loadPgn: (pgnText: string) => {
     if (!pgnText.trim()) {
-      set({ loadError: "Paste a PGN first." });
+      set({ loadError: "Tempel PGN terlebih dahulu." });
       return;
     }
     try {
@@ -124,6 +165,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
           ? `${headers.White} vs ${headers.Black}`
           : null;
       // Kept for the annotated PGN export (only real text values: chess.js may hand back null for an unset tag).
+      // Clocks only count when there is exactly one per ply; anything else means
+      // the comments and the moves disagree, and a wrong clock is worse than none.
+      const parsedClocks = parsePgnClocks(pgnText);
+      const clocks = parsedClocks.length === moveList.length ? parsedClocks : [];
       const tags: Record<string, string> = {};
       for (const [name, value] of Object.entries(headers)) {
         if (typeof value === "string") tags[name] = value;
@@ -138,21 +183,23 @@ export const useGameStore = create<GameState>()((set, get) => ({
         source: "pgn",
         gameLabel: label,
         headers: tags,
+        clocks,
+        variation: null,
         loadError: null,
       });
     } catch (err) {
       set({
         loadError:
           err instanceof Error
-            ? `Couldn't read that PGN: ${err.message}`
-            : "Couldn't read that PGN.",
+            ? `Tidak bisa membaca PGN itu: ${err.message}`
+            : "Tidak bisa membaca PGN itu.",
       });
     }
   },
 
   loadFen: (fenText: string) => {
     if (!fenText.trim()) {
-      set({ loadError: "Paste a FEN first." });
+      set({ loadError: "Tempel FEN terlebih dahulu." });
       return;
     }
     try {
@@ -167,14 +214,16 @@ export const useGameStore = create<GameState>()((set, get) => ({
         source: "fen",
         gameLabel: null,
         headers: {},
+        clocks: [],
+        variation: null,
         loadError: null,
       });
     } catch (err) {
       set({
         loadError:
           err instanceof Error
-            ? `That doesn't look like a valid FEN: ${err.message}`
-            : "That doesn't look like a valid FEN.",
+            ? `FEN itu tidak valid: ${err.message}`
+            : "FEN itu tidak valid.",
       });
     }
   },
@@ -182,7 +231,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   loadSample: (id: string) => {
     const sample = sampleGames.find((g) => g.id === id);
     if (!sample) {
-      set({ loadError: "Couldn't find that sample game." });
+      set({ loadError: "Contoh partai itu tidak ditemukan." });
       return;
     }
     get().loadPgn(sample.pgn);
@@ -199,6 +248,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
       source: "new-game",
       gameLabel: null,
       headers: {},
+      clocks: [],
+      variation: null,
       loadError: null,
     });
   },
@@ -209,18 +260,86 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({
       currentMoveIndex: clamped,
       currentFen: clamped === -1 ? startFen : moveList[clamped]!.fen,
+      variation: null,
     });
   },
-  stepBackward: () => get().goToPly(get().currentMoveIndex - 1),
-  stepForward: () => get().goToPly(get().currentMoveIndex + 1),
+  stepBackward: () => {
+    const { variation, currentMoveIndex } = get();
+    if (variation && variation.cursor >= 0) {
+      get().goToVariationPly(variation.cursor - 1);
+      return;
+    }
+    // At the branch point (or in the game): one step back along the game.
+    get().goToPly(currentMoveIndex - 1);
+  },
+  stepForward: () => {
+    const { variation, currentMoveIndex } = get();
+    if (variation) {
+      get().goToVariationPly(variation.cursor + 1);
+      return;
+    }
+    get().goToPly(currentMoveIndex + 1);
+  },
   goToStart: () => get().goToPly(-1),
-  goToEnd: () => get().goToPly(get().moveList.length - 1),
+  goToEnd: () => {
+    const { variation } = get();
+    if (variation) {
+      get().goToVariationPly(variation.moves.length - 1);
+      return;
+    }
+    get().goToPly(get().moveList.length - 1);
+  },
 
   flipBoard: () =>
     set((s) => ({ orientation: s.orientation === "white" ? "black" : "white" })),
 
+  goToVariationPly: (cursor) => {
+    const { variation } = get();
+    if (!variation) return;
+    const next = setVariationCursor(variation, cursor);
+    if (next === variation) return;
+    set({ variation: next, currentFen: variationFen(next) });
+  },
+
+  exitVariation: () => {
+    const { variation } = get();
+    if (!variation) return;
+    get().goToPly(variation.branchIndex);
+  },
+
+  takeBack: () => {
+    const { variation, moveList, currentMoveIndex, source, startFen } = get();
+
+    if (variation) {
+      // At the branch point there is no move of the line under the cursor.
+      if (variation.cursor < 0) return false;
+      const next = takeBackInVariation(variation);
+      if (next === null) {
+        // Nothing of the line is left: back on the game position it branched from.
+        get().goToPly(variation.branchIndex);
+      } else {
+        set({ variation: next, currentFen: variationFen(next) });
+      }
+      return true;
+    }
+
+    // Moves played on a blank board belong to the person, so they can be taken
+    // back; the moves of a loaded game never can.
+    if (isFreePlay(source, moveList.length) && moveList.length > 0 && currentMoveIndex === moveList.length - 1) {
+      const nextList = moveList.slice(0, -1);
+      const index = nextList.length - 1;
+      set({
+        moveList: nextList,
+        currentMoveIndex: index,
+        currentFen: index === -1 ? startFen : nextList[index]!.fen,
+      });
+      return true;
+    }
+    return false;
+  },
+
   makeMove: (from, to, promotion) => {
-    const { currentFen, currentMoveIndex, moveList } = get();
+    const { currentFen, currentMoveIndex, moveList, variation, source } = get();
     const chess = new Chess(currentFen);
     // Read the mover's color and the move number from the actual position
     // before playing the move, rather than from the new index's array
@@ -228,8 +347,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     // is always White to move, which silently mislabels color and move
     // number for every move played from a custom position where Black
     // moves first (a FEN/PGN with a [SetUp]/[FEN] tag) — the same bug
-    // extractGame() below was already fixed for; makeMove (branching off
-    // to explore a line) needs the identical fix, not just the initial load.
+    // extractGame() above was already fixed for.
     const moverColor = chess.turn();
     const moveNumber = Number.parseInt(currentFen.split(" ")[5] ?? "1", 10) || 1;
     let result;
@@ -240,7 +358,6 @@ export const useGameStore = create<GameState>()((set, get) => ({
     }
     if (!result) return false;
 
-    const newIndex = currentMoveIndex + 1;
     const entry: MoveListEntry = {
       moveNumber,
       color: moverColor,
@@ -252,17 +369,40 @@ export const useGameStore = create<GameState>()((set, get) => ({
       promotion: result.promotion,
     };
 
-    const nextList = [...moveList.slice(0, newIndex), entry];
-    // The loaded game's recorded result no longer describes the line being
-    // explored (the annotated PGN export would otherwise carry it over).
-    const { headers } = get();
-    set({
-      moveList: nextList,
-      currentMoveIndex: nextList.length - 1,
-      currentFen: entry.fen,
-      headers: headers.Result ? { ...headers, Result: "*" } : headers,
-      loadError: null,
-    });
+    const route = routeMove(
+      {
+        moveList,
+        currentMoveIndex,
+        currentFen,
+        variation,
+        freePlay: isFreePlay(source, moveList.length),
+      },
+      entry
+    );
+
+    switch (route.kind) {
+      case "step-main":
+        get().goToPly(route.index);
+        break;
+      case "variation":
+        set({ variation: route.variation, currentFen: variationFen(route.variation), loadError: null });
+        break;
+      case "extend-main": {
+        // The loaded game's recorded result no longer describes the line being
+        // explored (the annotated PGN export would otherwise carry it over).
+        const { headers } = get();
+        const nextList = [...moveList, entry];
+        set({
+          moveList: nextList,
+          currentMoveIndex: nextList.length - 1,
+          currentFen: entry.fen,
+          variation: null,
+          headers: headers.Result ? { ...headers, Result: "*" } : headers,
+          loadError: null,
+        });
+        break;
+      }
+    }
     return true;
   },
 

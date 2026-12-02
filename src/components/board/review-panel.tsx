@@ -1,0 +1,65 @@
+"use client";
+
+import { useId, useState } from "react";
+
+import { CoachCard } from "./coach-card";
+import { EngineStrip } from "./engine-strip";
+import { EngineTab } from "./engine-tab";
+import { MoveList } from "./move-list";
+import { PhasesTab } from "./phases-tab";
+import { SummaryTab } from "./summary-tab";
+import { WhatIfPanel } from "./what-if-panel";
+
+const TABS = [
+  { id: "summary", label: "Ringkasan" },
+  { id: "moves", label: "Langkah" },
+  { id: "engine", label: "Engine" },
+  { id: "phases", label: "Fase" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+/**
+ * The panel beside (or below) the board: the engine status line, the coach
+ * card for the move on the board, the "what if" card while a side line is
+ * open, and the four tabs. Only the open tab is mounted, so the live engine
+ * on the Engine tab searches only while you are looking at it.
+ */
+export function ReviewPanel({ onImport }: { onImport: () => void }) {
+  const [tab, setTab] = useState<TabId>("summary");
+  const baseId = useId();
+  const activeIndex = TABS.findIndex((t) => t.id === tab);
+
+  return (
+    <aside className="review" aria-label="Panel review">
+      <EngineStrip />
+      <CoachCard />
+      <WhatIfPanel />
+      <div className="tabs" role="tablist" aria-label="Bagian review">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`${baseId}-tab-${t.id}`}
+            aria-controls={`${baseId}-panel-${t.id}`}
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+        <span className="tab-underline" style={{ transform: `translateX(${activeIndex * 100}%)` }} aria-hidden="true" />
+      </div>
+      <div role="tabpanel" id={`${baseId}-panel-${tab}`} aria-labelledby={`${baseId}-tab-${tab}`}>
+        {tab === "summary" && <SummaryTab onImport={onImport} />}
+        {tab === "moves" && (
+          <div className="tab-page flush">
+            <MoveList />
+          </div>
+        )}
+        {tab === "engine" && <EngineTab />}
+        {tab === "phases" && <PhasesTab />}
+      </div>
+    </aside>
+  );
+}

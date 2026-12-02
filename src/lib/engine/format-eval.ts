@@ -27,3 +27,14 @@ export function formatLineEval(line: EngineLine): string {
   }
   return formatEval(line.cp, line.mate);
 }
+
+/**
+ * A compact score for tight spaces (the coach pill, the eval bar): one
+ * decimal instead of two — "+0.3", "-1.2", "M3", "1-0".
+ */
+export function formatLineEvalShort(line: EngineLine): string {
+  if (line.terminal || line.mate !== null) return formatLineEval(line);
+  if (line.cp === null) return "\u2014";
+  const pawns = line.cp / 100;
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(1)}`;
+}

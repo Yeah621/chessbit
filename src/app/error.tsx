@@ -12,17 +12,16 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
-    // eslint-disable-next-line no-console
     console.error(error);
   }, [error]);
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
-      <h2 className="font-display text-xl font-medium">Something went wrong</h2>
-      <p className="max-w-sm text-sm text-[var(--ink-muted)]">
-        {error.message || "An unexpected error occurred while rendering the app."}
+      <h2 className="text-xl font-extrabold">Terjadi kesalahan</h2>
+      <p className="max-w-sm text-sm text-[var(--mu)]">
+        {error.message || "Terjadi galat tak terduga saat menampilkan aplikasi."}
       </p>
-      <Button onClick={reset}>Try again</Button>
+      <Button onClick={reset}>Coba lagi</Button>
     </div>
   );
 }

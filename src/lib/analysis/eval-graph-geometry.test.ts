@@ -12,6 +12,7 @@ import { test } from "node:test";
 import {
   analysedExtent,
   areaPath,
+  smoothAreaPath,
   buildGraphPoints,
   curvePath,
   graphLayout,
@@ -255,4 +256,21 @@ test("points: nothing analysed, nothing plotted", () => {
   assert.deepEqual(buildGraphPoints([undefined]), []);
   const noStart = analysedFacts({ moveNumber: 1, color: "w", san: "e4", classification: "best" }, null, line());
   assert.deepEqual(buildGraphPoints([noStart]), [], "without the starting evaluation there is no first point to anchor the curve");
+});
+
+test("smoothAreaPath starts and ends on the baseline, passes through every point, and is empty with none", () => {
+  const layout = graphLayout(100, 100, { x: 0, top: 0, bottom: 0 });
+  const points = [
+    { position: 0, whiteWinPercent: 50, evalText: "0.00", moveText: "Start" },
+    { position: 1, whiteWinPercent: 75, evalText: "+1.00", moveText: "1. e4" },
+    { position: 2, whiteWinPercent: 25, evalText: "-1.00", moveText: "1... e5" },
+  ];
+  const path = smoothAreaPath(layout, points, 2);
+  assert.ok(path.startsWith("M0,100 L0,50 C"), path);
+  assert.ok(path.endsWith("L100,100 Z"), path);
+  // Two segments between three points, each ending exactly on a plotted point.
+  assert.equal(path.split("C").length - 1, 2);
+  assert.ok(path.includes(" 50,25 "), path);
+  assert.ok(path.includes(" 100,75 L"), path);
+  assert.equal(smoothAreaPath(layout, [], 2), "");
 });

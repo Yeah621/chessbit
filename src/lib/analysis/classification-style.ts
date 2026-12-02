@@ -18,83 +18,85 @@ export interface ClassificationStyle {
  * recognised before the engine is consulted): Book > Brilliant > Great >
  * Best/Excellent/Good > Miss > Inaccuracy/Mistake/Blunder.
  *
- * Colors follow Chess.com's Game Review semantics so the set reads at a
- * glance to anyone who's used it: teal for Brilliant ("!!"), blue for Great
- * ("!"), a green family for Best/Excellent/Good, brown for Book, and
- * yellow-to-red for the error tiers ("?!", "?", "??"). Every tier also gets
+ * Colors follow Chess.com's Game Review semantics (and the ChessLens design)
+ * so the set reads at a glance to anyone who's used it: teal for Brilliant
+ * ("!!"), blue for Great ("!"), a green family for Best/Excellent/Good,
+ * brown for Book, and yellow-to-red for the error tiers ("?!", "?", "??").
+ * The labels keep Chess.com's English names; the descriptions shown in
+ * tooltips are Indonesian. Every tier also gets
  * its own glyph (see classification-icon.tsx), so the set never depends on
  * color alone.
  */
 export const CLASSIFICATION_STYLES: Record<MoveClassification, ClassificationStyle> = {
   brilliant: {
     label: "Brilliant",
-    description: "A hard-to-find move that offers material for a winning idea.",
+    description: "Pengorbanan material yang tepat.",
     glyph: "!!",
-    color: "#22B8B0",
-    soft: "rgba(34,184,176,0.16)",
+    color: "#1BACA6",
+    soft: "rgba(27,172,166,0.16)",
   },
   great: {
-    label: "Great Move",
-    description: "The only move that holds your advantage here.",
+    label: "Great",
+    description: "Langkah terbaik dalam posisi ini.",
     glyph: "!",
-    color: "#5B9BE6",
-    soft: "rgba(91,155,230,0.16)",
+    color: "#5C8BB0",
+    soft: "rgba(92,139,176,0.16)",
   },
   best: {
-    label: "Best Move",
-    description: "The engine's top choice in this position.",
+    label: "Best",
+    description: "Langkah terbaik.",
     glyph: "\u2713",
-    color: "#81B64C",
-    soft: "rgba(129,182,76,0.16)",
+    color: "#96BC4B",
+    soft: "rgba(150,188,75,0.16)",
   },
   excellent: {
     label: "Excellent",
-    description: "Nearly as strong as the best move available.",
+    description: "Setara dengan langkah terbaik.",
     glyph: "\u2713",
-    color: "#6BB86E",
-    soft: "rgba(107,184,110,0.16)",
+    color: "#96BC4B",
+    soft: "rgba(150,188,75,0.16)",
   },
   good: {
     label: "Good",
-    description: "A solid, reasonable move.",
+    description: "Langkah solid.",
     glyph: "\u25CF",
-    color: "#9CB38A",
-    soft: "rgba(156,179,138,0.16)",
+    color: "#A6C07B",
+    soft: "rgba(166,192,123,0.16)",
   },
   book: {
     label: "Book",
-    description: "A well-established opening move.",
+    description: "Langkah teori pembukaan.",
     glyph: "B",
-    color: "#B3906A",
-    soft: "rgba(179,144,106,0.16)",
+    color: "#A88865",
+    soft: "rgba(168,136,101,0.16)",
   },
   inaccuracy: {
     label: "Inaccuracy",
-    description: "A meaningfully better move was available.",
+    description: "Sedikit merugikan posisi.",
     glyph: "?!",
-    color: "#F2C037",
-    soft: "rgba(242,192,55,0.16)",
+    color: "#F7C631",
+    soft: "rgba(247,198,49,0.16)",
   },
   mistake: {
     label: "Mistake",
-    description: "A clearly better move was available.",
+    description: "Merugikan posisi.",
     glyph: "?",
-    color: "#F0883E",
-    soft: "rgba(240,136,62,0.16)",
+    color: "#E58F2A",
+    soft: "rgba(229,143,42,0.16)",
   },
   miss: {
     label: "Miss",
-    description: "Missed the chance to punish your opponent's error.",
+    description: "Melewatkan kesempatan menghukum kesalahan lawan.",
     glyph: "\u2715!",
-    color: "#F0653E",
-    soft: "rgba(240,101,62,0.16)",
+    color: "#E0602F",
+    soft: "rgba(224,96,47,0.16)",
   },
   blunder: {
     label: "Blunder",
-    description: "A serious error that changes the outcome.",
+    description: "Merugikan posisi secara signifikan.",
     glyph: "??",
-    color: "#EF4444",
-    soft: "rgba(239,68,68,0.16)",
+    color: "#CA3431",
+    soft: "rgba(202,52,49,0.16)",
   },
 };
 

@@ -1,0 +1,102 @@
+"use client";
+
+import { useCallback, useMemo } from "react";
+
+import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
+import { GAME_PHASES, divideGame, phaseOfMove, type GamePhase } from "@/lib/analysis/game-phases";
+import { computeGameInsights, phaseMoveRanges, type GameInsights, type PhaseMoveRange } from "@/lib/analysis/game-stats";
+import { useAnalysisStore } from "@/lib/chess/analysis-store";
+import { openingFromHeaders, playerName } from "@/lib/chess/game-info";
+import { useGameStore } from "@/lib/chess/game-store";
+import { AccuracyCards } from "./accuracy-cards";
+import { KeyMoments } from "./key-moments";
+import { PHASE_NAME } from "./result-tables";
+
+function PhaseSection({
+  phase,
+  first,
+  range,
+  insights,
+  division,
+}: {
+  phase: GamePhase;
+  first: boolean;
+  range: PhaseMoveRange | null;
+  insights: GameInsights | null;
+  division: ReturnType<typeof divideGame>;
+}) {
+  const headers = useGameStore((s) => s.headers);
+  const opening = openingFromHeaders(headers);
+  const inPhase = useCallback((ply: number) => phaseOfMove(division, ply) === phase, [division, phase]);
+
+  const acpl = (value: number | null | undefined) => (value === null || value === undefined ? undefined : `ACPL ${Math.round(value)}`);
+
+  return (
+    <section>
+      <div className={`phase-section${first ? " first" : ""}`}>
+        <b>{PHASE_NAME[phase]}</b>
+        <small>{range ? `Langkah ${range.firstMove}–${range.lastMove}` : "Tidak dimainkan"}</small>
+      </div>
+
+      {phase === "opening" && (opening.name || opening.eco) && (
+        <div className="chips flush" style={{ marginBottom: 12 }}>
+          {opening.name && <span>Teori: {opening.name}</span>}
+          {opening.eco && <span>ECO {opening.eco}</span>}
+        </div>
+      )}
+
+      {range === null ? (
+        <p className="empty-note">Partai berakhir sebelum fase ini.</p>
+      ) : insights ? (
+        <>
+          <AccuracyCards
+            white={{ name: playerName(headers, "w"), accuracy: insights.white.phases[phase].accuracy, caption: acpl(insights.white.phases[phase].acpl) }}
+            black={{ name: playerName(headers, "b"), accuracy: insights.black.phases[phase].accuracy, caption: acpl(insights.black.phases[phase].acpl) }}
+          />
+          <KeyMoments plyFilter={inPhase} emptyText="Tidak ada momen yang menonjol di fase ini." />
+        </>
+      ) : (
+        <p className="empty-note">Jalankan review untuk melihat akurasi fase ini.</p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The Phases tab: the game split into opening, middlegame and endgame (see
+ * game-phases.ts), and for each the accuracy of both sides over just those
+ * moves, their average centipawn loss, and the key moments that happened in
+ * it. The opening also names the theory when the PGN says which one it was.
+ */
+export function PhasesTab() {
+  const gameId = useGameStore((s) => s.gameId);
+  const startFen = useGameStore((s) => s.startFen);
+  const moveList = useGameStore((s) => s.moveList);
+  const result = useAnalysisStore((s) => s.result);
+
+  const current = isAnalysisCurrent(result, gameId, moveList) && result && result.moves.length > 0 ? result : null;
+  const division = useMemo(() => divideGame([startFen, ...moveList.map((entry) => entry.fen)]), [startFen, moveList]);
+  const ranges = useMemo(() => phaseMoveRanges(division, moveList), [division, moveList]);
+  const insights = useMemo(
+    () => (current ? computeGameInsights(startFen, moveList, current.moves) : null),
+    [current, startFen, moveList]
+  );
+
+  if (moveList.length === 0) {
+    return (
+      <div className="tab-page">
+        <p className="empty-note" style={{ paddingTop: 0 }}>
+          Impor sebuah partai untuk melihat fasenya.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="tab-page">
+      {GAME_PHASES.map((phase, index) => (
+        <PhaseSection key={phase} phase={phase} first={index === 0} range={ranges[phase]} insights={insights} division={division} />
+      ))}
+    </div>
+  );
+}

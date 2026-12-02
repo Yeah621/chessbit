@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
-import { motion } from "framer-motion";
+import { Fragment, useEffect, useRef, type RefObject } from "react";
 
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
 import { useGameStore } from "@/lib/chess/game-store";
+import { stopPlayback } from "@/lib/chess/playback";
 import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
 import { CLASSIFICATION_STYLES } from "@/lib/analysis/classification-style";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { topLine } from "@/lib/analysis/engine-lines";
+import { formatLineEvalShort } from "@/lib/engine/format-eval";
 import type { AnalyzedMove, MoveListEntry } from "@/types/chess";
-import { cn } from "@/lib/utils";
 import { ClassificationIcon } from "./classification-icon";
 
 interface MoveRow {
@@ -18,6 +18,7 @@ interface MoveRow {
   black?: { entry: MoveListEntry; index: number };
 }
 
+/** Groups the flat move list into numbered rows of (White, Black); a game that starts with Black to move gets a first row with only a Black cell. */
 function buildRows(moveList: MoveListEntry[]): MoveRow[] {
   const rows: MoveRow[] = [];
   for (let index = 0; index < moveList.length; index++) {
@@ -43,6 +44,7 @@ function MoveCell({
   analyzedMove,
   scanning,
   isActive,
+  isBranch,
   onSelect,
   containerRef,
 }: {
@@ -51,129 +53,130 @@ function MoveCell({
   analyzedMove: AnalyzedMove | null | undefined;
   scanning: boolean;
   isActive: boolean;
+  /** A "what if" line branches off right after this ply. */
+  isBranch: boolean;
   onSelect: (index: number) => void;
   containerRef: RefObject<HTMLDivElement | null>;
 }) {
   const ref = useRef<HTMLButtonElement | null>(null);
+  const highlighted = isActive || isBranch;
+
+  // Keeps the highlighted move in view as the board steps, scrolling only the
+  // list (never the page), and not at all smoothly under reduced motion.
   useEffect(() => {
-    if (!isActive) return;
+    if (!highlighted) return;
     const button = ref.current;
     const container = containerRef.current;
     if (!button || !container) return;
-    // Deliberately not button.scrollIntoView(): that walks *every*
-    // scrollable ancestor, not just this panel's own list — with the
-    // move list living in the page's right-hand column, it was also
-    // dragging the whole page's scroll position down to keep the button
-    // in view, taking the board off-screen above the fold as a game got
-    // deeper and the active row sat further down the list. Computing the
-    // offset against this one container and calling scrollTo() on it
-    // directly touches only this list, never the page.
     const buttonTop = button.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
     const buttonBottom = buttonTop + button.offsetHeight;
     const viewTop = container.scrollTop;
     const viewBottom = viewTop + container.clientHeight;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
     if (buttonTop < viewTop) {
-      container.scrollTo({ top: buttonTop, behavior: "smooth" });
+      container.scrollTo({ top: buttonTop - 4, behavior });
     } else if (buttonBottom > viewBottom) {
-      container.scrollTo({ top: buttonBottom - container.clientHeight, behavior: "smooth" });
+      container.scrollTo({ top: buttonBottom - container.clientHeight + 4, behavior });
     }
-  }, [isActive, containerRef]);
+  }, [highlighted, containerRef]);
 
   const style = analyzedMove ? CLASSIFICATION_STYLES[analyzedMove.classification] : null;
-
-  const button = (
-    <button
-      ref={ref}
-      onClick={() => onSelect(index)}
-      className={cn(
-        "flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition-colors",
-        isActive ? "bg-[var(--accent-soft)] text-[var(--ink)]" : "text-[var(--ink)] hover:bg-[var(--bg-elevated-2)]"
-      )}
-      style={isActive ? { boxShadow: "inset 0 0 0 1px var(--accent)" } : undefined}
-    >
-      <span className="truncate font-mono">{entry.san}</span>
-      <span className="ml-auto flex size-[18px] shrink-0 items-center justify-center">
-        {style ? (
-          <motion.span
-            key="icon"
-            initial={{ scale: 0.4, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 420, damping: 22 }}
-          >
-            <ClassificationIcon classification={analyzedMove!.classification} size={16} />
-          </motion.span>
-        ) : scanning ? (
-          <span key="pending" className="size-1.5 rounded-full bg-[var(--ink-faint)] animate-soft-pulse" />
-        ) : null}
-      </span>
-    </button>
-  );
-
-  if (!style) return button;
+  const evalLine = analyzedMove ? topLine(analyzedMove.evalAfter) : null;
+  const evalText = evalLine ? formatLineEvalShort(evalLine) : null;
+  const numberText = `${entry.moveNumber}${entry.color === "w" ? "." : "..."}`;
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="top">
-        <span className="font-medium" style={{ color: style.color }}>
-          {style.label}
-        </span>
-        <span className="block text-[var(--ink-muted)]">{style.description}</span>
-      </TooltipContent>
-    </Tooltip>
+    <button
+      ref={ref}
+      type="button"
+      onClick={() => onSelect(index)}
+      className={`move-btn${isActive ? " on" : ""}${isBranch ? " branch" : ""}`}
+      aria-current={isActive ? "true" : undefined}
+      aria-label={`${numberText} ${entry.san}${style ? `, ${style.label}` : ""}${evalText ? `, ${evalText}` : ""}`}
+      title={
+        isBranch
+          ? "Jalur alternatif bercabang dari sini — klik untuk kembali ke partai"
+          : style
+            ? `${style.label} — ${style.description}`
+            : undefined
+      }
+    >
+      {style && analyzedMove ? (
+        <ClassificationIcon classification={analyzedMove.classification} size={16} flat decorative />
+      ) : scanning ? (
+        <span className="size-1.5 shrink-0 animate-soft-pulse rounded-full bg-[var(--mu)]" aria-hidden="true" />
+      ) : null}
+      {entry.san}
+      {evalText && <small>{evalText}</small>}
+    </button>
   );
 }
 
+/**
+ * The moves in a numbered two-column grid, each with its classification icon
+ * and the evaluation after it. The move on the board is tinted; while a "what
+ * if" line is open, the move it branched from keeps a ring and clicking it
+ * returns to the game.
+ */
 export function MoveList() {
   const gameId = useGameStore((s) => s.gameId);
   const moveList = useGameStore((s) => s.moveList);
   const currentMoveIndex = useGameStore((s) => s.currentMoveIndex);
+  const variation = useGameStore((s) => s.variation);
   const goToPly = useGameStore((s) => s.goToPly);
   const goToStart = useGameStore((s) => s.goToStart);
   const result = useAnalysisStore((s) => s.result);
   const phase = useAnalysisStore((s) => s.phase);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  // Only a result that belongs to THIS game labels its moves.
   const current = isAnalysisCurrent(result, gameId, moveList) ? result : null;
   const scanning = phase === "quick" || phase === "deepen";
 
   if (moveList.length === 0) {
     return (
-      <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1 px-4 text-center">
-        <p className="text-sm text-[var(--ink-muted)]">No moves yet.</p>
-        <p className="text-xs text-[var(--ink-faint)]">Load a game to see it here.</p>
+      <div className="px-4 py-8 text-center">
+        <p className="text-[13px] text-[var(--mu)]">Belum ada langkah.</p>
+        <p className="text-[12px] text-[var(--mu)] opacity-70">Impor sebuah partai untuk melihatnya di sini.</p>
       </div>
     );
   }
 
   const rows = buildRows(moveList);
+  const select = (index: number) => {
+    stopPlayback();
+    goToPly(index);
+  };
+  const atStart = currentMoveIndex === -1;
 
   return (
-    <TooltipProvider delayDuration={200}>
-      <div ref={containerRef} className="thin-scrollbar flex max-h-[420px] flex-col gap-0.5 overflow-y-auto pr-1">
-        <button
-          onClick={goToStart}
-          className={cn(
-            "mb-1 self-start rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-            currentMoveIndex === -1
-              ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-              : "text-[var(--ink-muted)] hover:bg-[var(--bg-elevated-2)]"
-          )}
-        >
-          Starting position
-        </button>
-
+    <div>
+      <button
+        type="button"
+        className={`start-row${atStart && !variation ? " on" : ""}`}
+        onClick={() => {
+          stopPlayback();
+          goToStart();
+        }}
+        aria-current={atStart && !variation ? "true" : undefined}
+      >
+        Posisi awal
+      </button>
+      <div ref={containerRef} className="move-grid thin-scrollbar" role="list">
         {rows.map((row) => (
-          <div key={row.number} className="grid grid-cols-[28px_1fr_1fr] items-center gap-1">
-            <span className="text-right font-mono text-xs text-[var(--ink-faint)]">{row.number}.</span>
+          <Fragment key={row.number}>
+            <span className="move-no" role="presentation">
+              {row.number}
+            </span>
             {row.white ? (
               <MoveCell
                 entry={row.white.entry}
                 index={row.white.index}
                 analyzedMove={current?.moves[row.white.index]}
                 scanning={scanning}
-                isActive={currentMoveIndex === row.white.index}
-                onSelect={goToPly}
+                isActive={currentMoveIndex === row.white.index && !variation}
+                isBranch={variation !== null && currentMoveIndex === row.white.index}
+                onSelect={select}
                 containerRef={containerRef}
               />
             ) : (
@@ -185,29 +188,17 @@ export function MoveList() {
                 index={row.black.index}
                 analyzedMove={current?.moves[row.black.index]}
                 scanning={scanning}
-                isActive={currentMoveIndex === row.black.index}
-                onSelect={goToPly}
+                isActive={currentMoveIndex === row.black.index && !variation}
+                isBranch={variation !== null && currentMoveIndex === row.black.index}
+                onSelect={select}
                 containerRef={containerRef}
               />
             ) : (
               <span />
             )}
-          </div>
+          </Fragment>
         ))}
       </div>
-    </TooltipProvider>
+    </div>
   );
 }
-
-/** The stored analysis for a specific ply, if any — used by the "just
- *  played" callout above the board so it stays derived from exactly the
- *  same lookup the move list itself uses. */
-export function useAnalyzedMoveAt(index: number): AnalyzedMove | null {
-  const gameId = useGameStore((s) => s.gameId);
-  const moveList = useGameStore((s) => s.moveList);
-  const result = useAnalysisStore((s) => s.result);
-  const current = isAnalysisCurrent(result, gameId, moveList) ? result : null;
-  if (index < 0) return null;
-  return current?.moves[index] ?? null;
-}
-

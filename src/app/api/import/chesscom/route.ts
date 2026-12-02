@@ -89,6 +89,7 @@ export async function GET(request: NextRequest) {
           result: resultMatch?.[1] ?? "*",
           endTime: typeof g.end_time === "number" ? g.end_time : null,
           timeClass: typeof g.time_class === "string" ? g.time_class : null,
+          rated: typeof g.rated === "boolean" ? g.rated : null,
           url: urlValue,
         });
       }

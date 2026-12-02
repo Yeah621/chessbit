@@ -10,6 +10,8 @@ export interface ImportedGame {
   /** Unix seconds, when available. */
   endTime: number | null;
   timeClass: string | null;
+  /** Whether the game counted for rating; absent / null when the source does not say. */
+  rated?: boolean | null;
   url: string | null;
 }
 

@@ -146,6 +146,30 @@ export function areaPath(layout: GraphLayout, points: readonly GraphPoint[], las
 }
 
 /** The horizontal extent the plotted points cover (the dark plate is only drawn behind this); null without points. */
+/**
+ * The same filled region as areaPath(), but with the line through the points
+ * drawn as a smooth curve (Catmull-Rom, converted to cubic Béziers) instead of
+ * straight segments between them. The curve passes through every point, so
+ * where a point is plotted never changes; it can overshoot between points, so
+ * draw it inside the plate's clip.
+ */
+export function smoothAreaPath(layout: GraphLayout, points: readonly GraphPoint[], lastPosition: number): string {
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return "";
+  const xy = points.map((p) => [xAt(layout, p.position, lastPosition), yAt(layout, p.whiteWinPercent)] as const);
+  let curve = "";
+  for (let i = 0; i < xy.length - 1; i++) {
+    const a = xy[Math.max(0, i - 1)]!;
+    const b = xy[i]!;
+    const c = xy[i + 1]!;
+    const d = xy[Math.min(xy.length - 1, i + 2)]!;
+    curve += ` C${fmt(b[0] + (c[0] - a[0]) / 6)},${fmt(b[1] + (c[1] - a[1]) / 6)} ${fmt(c[0] - (d[0] - b[0]) / 6)},${fmt(c[1] - (d[1] - b[1]) / 6)} ${fmt(c[0])},${fmt(c[1])}`;
+  }
+  const bottom = fmt(layout.bottom);
+  return `M${fmt(xy[0]![0])},${bottom} L${fmt(xy[0]![0])},${fmt(xy[0]![1])}${curve} L${fmt(xy[xy.length - 1]![0])},${bottom} Z`;
+}
+
 export function analysedExtent(
   layout: GraphLayout,
   points: readonly GraphPoint[],

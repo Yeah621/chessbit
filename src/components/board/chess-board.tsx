@@ -9,60 +9,77 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Chessboard } from "react-chessboard";
 import { Chess, type Square } from "chess.js";
-import { motion } from "framer-motion";
 
-import { useBoardUiStore } from "@/lib/chess/board-ui-store";
+import { ARROW_STYLES, paletteOf, useBoardUiStore } from "@/lib/chess/board-ui-store";
 import { useGameStore } from "@/lib/chess/game-store";
-import { getPieceSet } from "@/lib/chess/pieces";
-import { bestLineOf, useCurrentPositionEvaluation } from "@/lib/analysis/use-current-evaluation";
+import { getPieceSet, pieceSrc } from "@/lib/chess/pieces";
+import { stopPlayback } from "@/lib/chess/playback";
+import { squareAtPoint, squareOrigin } from "@/lib/chess/board-geometry";
+import { bestLineOf, useViewedMove } from "@/lib/analysis/use-current-evaluation";
 import { CLASSIFICATION_STYLES, ERROR_CLASSIFICATIONS } from "@/lib/analysis/classification-style";
-import { useAnalyzedMoveAt } from "./move-list";
+import type { MoveClassification } from "@/types/chess";
 import { ClassificationIcon } from "./classification-icon";
+import { EvalBar } from "./eval-bar";
 
-const ARROW_COLOR = "#8b7cf6";
-/** The move that should have been played instead of a flagged one (Chess.com's green). */
-const BEST_ALTERNATIVE_ARROW_COLOR = "#81b64c";
+/** Chess.com's right-click square highlight. */
+const MARK_COLOR = "rgba(235, 97, 80, 0.8)";
+/** Shared "no marks" value, so an empty set keeps one identity between renders. */
+const NO_SQUARES: readonly Square[] = [];
+
+/** Arrows the person draws themselves (right-click drag). */
+const USER_ARROW_COLOR = "#f5a623";
+/** The move that should have been played instead of a flagged one. */
+const BEST_ALTERNATIVE_ARROW_COLOR = "#96bc4b";
+/** The from-square of the move just played. */
+const LAST_MOVE_FROM_TINT = "rgba(255, 220, 0, 0.4)";
+
+const CHECK_GLOW =
+  "radial-gradient(circle at 50% 50%, rgba(255,59,59,0.95) 0, rgba(255,59,59,0.55) 34%, rgba(255,59,59,0) 74%)";
+
+/** Classifications whose badge gets a ring burst, and the ones that also shake. */
+const BADGE_RING = new Set<MoveClassification>(["brilliant", "great", "blunder", "mistake", "miss"]);
+const BADGE_SHAKE = new Set<MoveClassification>(["blunder", "mistake", "miss"]);
 
 /**
- * The COMPLETE `arrowOptions` object — the library's documented defaults with
- * only the plain-drag color swapped for the app's accent.
- *
- * Why complete: per react-chessboard's Options API docs, every field of
- * `arrowOptions` except `colors` is a required number, and an arrow's stroke
- * width comes from `arrowWidthDenominator` ("5 = 1/5 of a square width").
- * Passing only `{ colors: { default } }` — which the `options as any` cast on
- * <Chessboard> below hid from the type checker — most likely leaves those
- * numbers undefined, so the width is computed from `undefined` and React
- * reports "Received NaN for the `strokeWidth` attribute". That can only
- * happen while an arrow is on the board (i.e. once analysis has produced a
- * best move). Measuring the container first (useMeasuredWidth) never touched
- * this.
- *
- * The modifier colors (shift/ctrl/alt/meta) keep the library's own values so
- * right-click-drag arrows still change color with the modifier held.
+ * react-chessboard v5's `arrowOptions` must be the COMPLETE object: every
+ * field except `colors` is a required number, and an arrow's stroke width is
+ * computed from `arrowWidthDenominator` ("5 = 1/5 of a square width"). Passing
+ * only `{ colors }` leaves those undefined and React reports "Received NaN
+ * for the `strokeWidth` attribute" as soon as an arrow is on the board. The
+ * modifier colors keep the library's own values so right-click-drag arrows
+ * still change color with a modifier held.
  */
-const ARROW_OPTIONS = {
-  colors: {
-    default: ARROW_COLOR,
-    shift: "#4caf50",
-    ctrl: "#f44336",
-    alt: "#9c27b0",
-    meta: "#fbbf24",
-  },
-  arrowLengthReducerDenominator: 8,
-  sameTargetArrowLengthReducerDenominator: 4,
-  arrowWidthDenominator: 5,
-  activeArrowWidthMultiplier: 0.9,
-  opacity: 0.65,
-  activeOpacity: 0.5,
-  arrowStartOffset: 0,
-};
+function arrowOptionsFor(style: keyof typeof ARROW_STYLES) {
+  const { width, opacity } = ARROW_STYLES[style];
+  return {
+    colors: {
+      default: USER_ARROW_COLOR,
+      shift: "#4caf50",
+      ctrl: "#f44336",
+      alt: "#9c27b0",
+      meta: "#fbbf24",
+    },
+    arrowLengthReducerDenominator: 8,
+    sameTargetArrowLengthReducerDenominator: 4,
+    arrowWidthDenominator: Math.round((1 / width) * 100) / 100,
+    activeArrowWidthMultiplier: 0.9,
+    opacity,
+    activeOpacity: 0.5,
+    arrowStartOffset: 0,
+  };
+}
 
-const DARK_SQUARE_STYLE: CSSProperties = { backgroundColor: "var(--color-board-dark)" };
-const LIGHT_SQUARE_STYLE: CSSProperties = { backgroundColor: "var(--color-board-light)" };
+const DARK_SQUARE_STYLE: CSSProperties = { backgroundColor: "var(--dk)" };
+const LIGHT_SQUARE_STYLE: CSSProperties = { backgroundColor: "var(--lt)" };
+const NOTATION_BASE: CSSProperties = { fontWeight: 800, fontSize: "clamp(8px, 1.9cqw, 13px)" };
+// Coordinates take the color of the OTHER square color, as in the design.
+const LIGHT_SQUARE_NOTATION_STYLE: CSSProperties = { ...NOTATION_BASE, color: "var(--dk)" };
+const DARK_SQUARE_NOTATION_STYLE: CSSProperties = { ...NOTATION_BASE, color: "var(--lt)" };
 const DRAGGING_PIECE_STYLE: CSSProperties = {
   transform: "scale(1.12)",
   filter: "drop-shadow(0 10px 14px rgba(0,0,0,0.35))",
@@ -89,9 +106,8 @@ const MemoizedChessboard = memo(Chessboard);
  * `options` through useDeferredValue moves that work to a follow-up,
  * interruptible render: the urgent update (move list, eval bar, graph, …)
  * commits first without touching the board's effects, and the board catches
- * up right after — or, if more steps keep arriving, once they pause. Everything
- * the library draws (pieces, highlights, arrows, handlers) comes from this one
- * snapshot, so it never shows a mixture of two positions.
+ * up right after. Everything the library draws comes from this one snapshot,
+ * so it never shows a mixture of two positions.
  */
 const BoardCanvas = memo(function BoardCanvas({ options }: { options: Record<string, unknown> }) {
   const deferredOptions = useDeferredValue(options);
@@ -99,8 +115,13 @@ const BoardCanvas = memo(function BoardCanvas({ options }: { options: Record<str
   return <MemoizedChessboard options={deferredOptions as any} />;
 });
 
-const PROMOTION_PIECES = ["q", "r", "b", "n"] as const;
-type PromotionPiece = (typeof PROMOTION_PIECES)[number];
+const PROMOTION_PIECES = [
+  ["q", "Vezir"],
+  ["r", "Benteng"],
+  ["b", "Gajah"],
+  ["n", "Kuda"],
+] as const;
+type PromotionPiece = (typeof PROMOTION_PIECES)[number][0];
 
 /** Whether dropping a piece from `from` to `to` in `fen` is a pawn reaching
  *  the back rank — used to offer the promotion picker after the drop. */
@@ -113,35 +134,11 @@ function isPawnPromotion(fen: string, from: Square, to: Square): boolean {
   }
 }
 
-/** Pixel offset of a square's top-left corner within the board, given the
- *  board's own rendered width and orientation — used to place the
- *  on-board classification badge (see AnalysisBoard) without needing any
- *  hook into react-chessboard's own internals: it's a plain absolutely-
- *  positioned overlay layered on top, computed independently. */
-function squareOrigin(
-  square: Square,
-  orientation: "white" | "black",
-  boardWidth: number
-): { x: number; y: number; size: number } {
-  const size = boardWidth / 8;
-  const file = square.charCodeAt(0) - 97; // 'a' -> 0 .. 'h' -> 7
-  const rank = Number(square[1]); // 1..8
-  const col = orientation === "white" ? file : 7 - file;
-  const row = orientation === "white" ? 8 - rank : rank - 1;
-  return { x: col * size, y: row * size, size };
-}
-
 /**
- * Measures a container's rendered pixel width via ResizeObserver, starting
- * at 0. The board is never mounted while this reads 0 (see AnalysisBoard
- * below), which avoids drawing it before its container has a real, laid-out
- * size, and gives the on-board classification badge a width to position
- * itself with.
- *
- * NOTE: this gate was once credited with preventing the "Received NaN for
- * the `strokeWidth` attribute" console error, but the error kept appearing
- * with it in place. It most likely comes from an incomplete `arrowOptions`
- * instead; see ARROW_OPTIONS above.
+ * Measures a container's rendered pixel width via ResizeObserver, starting at
+ * 0. The board is never mounted while this reads 0 (see AnalysisBoard), which
+ * avoids drawing it before its container has a real, laid-out size and gives
+ * the on-board badge a width to position itself with.
  */
 function useMeasuredWidth<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
@@ -164,66 +161,154 @@ function useMeasuredWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
+/** A horizontal swipe longer than this (px), and clearly more sideways than up/down, steps the game. */
+const SWIPE_DISTANCE = 44;
+const SWIPE_DOMINANCE = 1.6;
+
 export function AnalysisBoard() {
   const currentFen = useGameStore((s) => s.currentFen);
   const orientation = useGameStore((s) => s.orientation);
-  const moveList = useGameStore((s) => s.moveList);
-  const currentMoveIndex = useGameStore((s) => s.currentMoveIndex);
   const makeMove = useGameStore((s) => s.makeMove);
+  const takeBack = useGameStore((s) => s.takeBack);
   const stepBackward = useGameStore((s) => s.stepBackward);
-  const evaluation = useCurrentPositionEvaluation();
-  const playedMove = useAnalyzedMoveAt(currentMoveIndex);
+  const stepForward = useGameStore((s) => s.stepForward);
+  // The move that led to the position on the board: the game's own ply, or
+  // the "what if" line's move when one is open (see useViewedMove).
+  const { entry: lastMove, analyzed: playedMove } = useViewedMove();
   const playedClassification = playedMove?.classification ?? null;
+
+  const pieceSet = useBoardUiStore((s) => s.pieceSet);
+  const boardColor = useBoardUiStore((s) => s.boardColor);
+  const arrowStyle = useBoardUiStore((s) => s.arrowStyle);
+  const showArrows = useBoardUiStore((s) => s.showArrows);
+  const showBadges = useBoardUiStore((s) => s.showBadges);
   const showBestAlternative = useBoardUiStore((s) => s.showBestAlternative);
 
-  const pieces = useMemo(() => getPieceSet(), []);
+  const pieces = useMemo(() => getPieceSet(pieceSet), [pieceSet]);
+  const palette = paletteOf(boardColor);
   const [containerRef, containerWidth] = useMeasuredWidth<HTMLDivElement>();
 
   // The tap-selected square. Kept together with the position it was chosen
   // in, and only honored while that same position is on the board — so a
-  // selection never outlives a step/jump/branch.
-  //
-  // This used to be a plain `Square | null` that a `useEffect([currentFen])`
-  // reset to null after every move. That effect is what made React's dev
-  // build report "Maximum update depth exceeded … setState inside useEffect"
-  // (blamed on `goToPly`) while an arrow key was held: every navigation step
-  // committed, the effect ran and queued a fresh state update, and when steps
-  // arrive back-to-back the follow-up renders never get a turn, so React's
-  // nested-update counter climbs past 50. Deriving the value during render
-  // needs no effect (and no extra render) at all.
+  // selection never outlives a step/jump/branch. Derived during render
+  // (the pattern the React docs recommend) rather than reset in an effect:
+  // an effect that sets state after every navigation step makes React's dev
+  // build report "Maximum update depth exceeded" while an arrow key is held.
   const [selection, setSelection] = useState<{ square: Square; fen: string } | null>(null);
   if (selection !== null && selection.fen !== currentFen) {
-    // Dropping a selection made in another position is "adjusting state
-    // while rendering" (the pattern the React docs recommend instead of an
-    // effect): React re-runs this render immediately, before anything is
-    // committed or any effect is queued.
     setSelection(null);
   }
   const selectedSquare = selection !== null && selection.fen === currentFen ? selection.square : null;
 
+  // Squares marked with a right-click (Chess.com's red squares). Like the
+  // selection, they belong to one position and are dropped, while rendering,
+  // the moment another is shown.
+  const [marks, setMarks] = useState<{ fen: string; squares: readonly Square[] }>({
+    fen: currentFen,
+    squares: NO_SQUARES,
+  });
+  if (marks.fen !== currentFen) setMarks({ fen: currentFen, squares: NO_SQUARES });
+  const markedSquares = marks.fen === currentFen ? marks.squares : NO_SQUARES;
+
+  // Right-click is mapped to a square from the pointer position and the
+  // board's own geometry: a plain press-and-release of the right button on ONE
+  // square toggles its mark, while a right-drag (which the board turns into an
+  // arrow) is left alone. A left press anywhere on the board clears the marks.
+  const rightPressedOn = useRef<Square | null>(null);
+  function squareUnderPointer(event: { clientX: number; clientY: number }): Square | null {
+    const node = containerRef.current;
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return squareAtPoint(
+      event.clientX - rect.left - node.clientLeft,
+      event.clientY - rect.top - node.clientTop,
+      node.clientWidth,
+      orientation
+    );
+  }
+  function preventBrowserMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    event.preventDefault();
+  }
+  function handleBoardMouseDown(event: ReactMouseEvent<HTMLDivElement>) {
+    if (event.button === 2) {
+      rightPressedOn.current = squareUnderPointer(event);
+    } else if (event.button === 0 && marks.squares.length > 0) {
+      setMarks({ fen: currentFen, squares: NO_SQUARES });
+    }
+  }
+  function handleBoardMouseUp(event: ReactMouseEvent<HTMLDivElement>) {
+    if (event.button !== 2) return;
+    const pressed = rightPressedOn.current;
+    rightPressedOn.current = null;
+    const released = squareUnderPointer(event);
+    if (!pressed || pressed !== released) return;
+    setMarks((previous) => {
+      const base = previous.fen === currentFen ? previous.squares : NO_SQUARES;
+      return {
+        fen: currentFen,
+        squares: base.includes(released) ? base.filter((square) => square !== released) : [...base, released],
+      };
+    });
+  }
+
+  // Touch: a horizontal swipe steps through the game. It never starts on a
+  // piece the side to move could pick up, so it cannot fight a piece drag.
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    swipeStart.current = null;
+    if (event.pointerType === "mouse") return;
+    const square = squareUnderPointer(event);
+    if (square) {
+      try {
+        const chess = new Chess(currentFen);
+        const piece = chess.get(square);
+        if (piece && piece.color === chess.turn()) return;
+      } catch {
+        return;
+      }
+    }
+    swipeStart.current = { x: event.clientX, y: event.clientY };
+  }
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) > SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * SWIPE_DOMINANCE) {
+      stopPlayback();
+      if (dx < 0) stepForward();
+      else stepBackward();
+    }
+  }
+
   // v5 dropped the built-in promotion dialog. This always completes a
   // promotion as a queen immediately (so a drop never hangs waiting on a
-  // picker whose positioning would depend on board orientation/size), then
-  // offers a moment to change it — which just undoes and replays that one
-  // move with a different piece, reusing the same branch-off machinery
-  // makeMove already has for "explore a different move from here".
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
+  // picker), then offers a moment to change it — which takes that one move
+  // back and replays it with a different piece. Kept with the position the
+  // promotion produced, like `selection`, so it can never outlive it.
+  const [promotionState, setPromotionState] = useState<{ from: Square; to: Square; fen: string } | null>(
     null
   );
+  if (promotionState !== null && promotionState.fen !== currentFen) {
+    setPromotionState(null);
+  }
+  const pendingPromotion = promotionState !== null && promotionState.fen === currentFen ? promotionState : null;
 
   const attemptMove = useCallback(
     (from: Square, to: Square): boolean => {
       const promotes = isPawnPromotion(currentFen, from, to);
       const moved = makeMove(from, to, "q");
-      setPendingPromotion(moved && promotes ? { from, to } : null);
+      setPromotionState(
+        moved && promotes ? { from, to, fen: useGameStore.getState().currentFen } : null
+      );
       return moved;
     },
     [currentFen, makeMove]
   );
 
   // react-chessboard v5's `onPieceDrop` payload shape isn't fully confirmed
-  // from the docs available while building this (see pieces.tsx for the
-  // same caveat) — typed loosely here and read defensively, so a field
+  // from the docs available — typed loosely and read defensively, so a field
   // rename upstream degrades to "drops don't move pieces" rather than a
   // build failure.
   const handlePieceDrop = useCallback(
@@ -237,8 +322,8 @@ export function AnalysisBoard() {
   );
 
   // Tap-to-move, for anyone who'd rather not (or can't reliably) drag —
-  // especially on mobile. Coexists with dragging: react-chessboard's own
-  // drag handling never routes through this.
+  // especially on mobile. Coexists with dragging: react-chessboard's own drag
+  // handling never routes through this.
   const { legalTargets, captureTargets } = useMemo(() => {
     if (!selectedSquare) return { legalTargets: new Set<Square>(), captureTargets: new Set<Square>() };
     try {
@@ -281,37 +366,30 @@ export function AnalysisBoard() {
 
   function changePromotion(piece: PromotionPiece) {
     if (!pendingPromotion) return;
-    stepBackward();
+    // Take the queen promotion back (a move of the line being played), or — when
+    // it was the game's own next move, which can't be taken back — step off it.
+    if (!takeBack()) stepBackward();
     makeMove(pendingPromotion.from, pendingPromotion.to, piece);
-    setPendingPromotion(null);
+    setPromotionState(null);
   }
 
-  // Highlights: the last move played, the tap-selected square, legal-move
-  // dots (a ring around capturable squares, a dot on empty ones), and the
-  // king in check — all as one squareStyles map.
+  // Highlights: the last move played (its from-square yellow, its to-square in
+  // the move's classification color), the tap-selected square, legal-move dots
+  // (a ring around capturable squares, a dot on empty ones), and a pulsing red
+  // glow behind the king in check — all as one squareStyles map.
   const squareStyles = useMemo(() => {
     const styles: Record<string, CSSProperties> = {};
     const merge = (square: string, style: CSSProperties) => {
       styles[square] = { ...styles[square], ...style };
     };
 
-    if (currentMoveIndex >= 0) {
-      const played = moveList[currentMoveIndex];
-      if (played) {
-        // Once this ply has a classification, tint its two squares with
-        // that classification's own color instead of the generic accent
-        // tint — a red-tinted landing square for a blunder, violet for a
-        // brilliancy, and so on, the same "the board itself tells the
-        // story" feedback Chess.com's Game Review gives, not just the
-        // move list off to the side. Falls back to the neutral tint for
-        // any move analysis hasn't reached yet (or a branched-off,
-        // unanalyzed exploratory move).
-        const tint = playedClassification
-          ? CLASSIFICATION_STYLES[playedClassification].soft
-          : "var(--last-move-tint)";
-        merge(played.from, { backgroundColor: tint });
-        merge(played.to, { backgroundColor: tint });
-      }
+    if (lastMove) {
+      merge(lastMove.from, { backgroundColor: LAST_MOVE_FROM_TINT });
+      merge(lastMove.to, {
+        backgroundColor: playedClassification
+          ? `${CLASSIFICATION_STYLES[playedClassification].color}88`
+          : LAST_MOVE_FROM_TINT,
+      });
     }
 
     if (selectedSquare) {
@@ -339,7 +417,13 @@ export function AnalysisBoard() {
             const square = `${file}${rank}` as Square;
             const occupant = chess.get(square);
             if (occupant && occupant.type === "k" && occupant.color === turn) {
-              merge(square, { boxShadow: "inset 0 0 0 9999px var(--check-tint)" });
+              merge(square, {
+                backgroundImage: CHECK_GLOW,
+                backgroundRepeat: "no-repeat",
+                backgroundPosition: "center",
+                backgroundSize: "100% 100%",
+                animation: "check-pulse 1.1s var(--ease)",
+              });
             }
           }
         }
@@ -348,32 +432,28 @@ export function AnalysisBoard() {
       // Defensive only — currentFen always comes from chess.js itself.
     }
 
-    return styles;
-  }, [
-    moveList,
-    currentMoveIndex,
-    playedClassification,
-    selectedSquare,
-    legalTargets,
-    captureTargets,
-    currentFen,
-  ]);
+    // Right-click marks go on last so they read over every other tint.
+    for (const square of markedSquares) merge(square, { backgroundColor: MARK_COLOR });
 
-  // Best-move arrow, from the current position's stored analysis (see
-  // use-current-evaluation.ts) — nothing shows until a game scan has run.
-  // v5 renamed `customArrows`/`customArrowColor` to `arrows`/`arrowOptions`,
-  // and also changed each arrow's shape from a [from, to] tuple (v4) to an
-  // { startSquare, endSquare, color } object.
-  const bestMoveUci = bestLineOf(evaluation)?.bestMoveUci ?? null;
-  // When the move just played was flagged (inaccuracy / mistake / miss / blunder),
-  // a second, green arrow shows what should have been played instead: the
-  // engine's best move in the position BEFORE it (the arrow above is the best
-  // move from the position now on the board). Can be switched off in the
-  // callout above the board (BoardControls).
+    return styles;
+  }, [lastMove, markedSquares, playedClassification, selectedSquare, legalTargets, captureTargets, currentFen]);
+
+  // Arrows, in the design's order: when the move just played was flagged
+  // (inaccuracy / mistake / miss / blunder) a green arrow for what should have
+  // been played instead — the engine's best move in the position BEFORE it —
+  // then an arrow for the move that was played, in its classification color.
+  // Both obey "Panah langkah"; the green one also has its own eye toggle in
+  // the coach card.
   const betterMoveUci =
-    showBestAlternative && playedMove && playedMove.bestMoveSan && ERROR_CLASSIFICATIONS.includes(playedMove.classification)
+    showArrows &&
+    showBestAlternative &&
+    playedMove &&
+    playedMove.bestMoveSan &&
+    ERROR_CLASSIFICATIONS.includes(playedMove.classification)
       ? (bestLineOf(playedMove.evalBefore)?.bestMoveUci ?? null)
       : null;
+  const playedFrom = lastMove?.from;
+  const playedTo = lastMove?.to;
   const arrows = useMemo(() => {
     const drawn: Array<{ startSquare: Square; endSquare: Square; color: string }> = [];
     if (betterMoveUci && betterMoveUci.length >= 4) {
@@ -383,20 +463,21 @@ export function AnalysisBoard() {
         color: BEST_ALTERNATIVE_ARROW_COLOR,
       });
     }
-    if (bestMoveUci && bestMoveUci.length >= 4) {
+    if (showArrows && playedClassification && playedFrom && playedTo) {
       drawn.push({
-        startSquare: bestMoveUci.slice(0, 2) as Square,
-        endSquare: bestMoveUci.slice(2, 4) as Square,
-        color: ARROW_COLOR,
+        startSquare: playedFrom,
+        endSquare: playedTo,
+        color: CLASSIFICATION_STYLES[playedClassification].color,
       });
     }
     return drawn;
-  }, [bestMoveUci, betterMoveUci]);
+  }, [betterMoveUci, showArrows, playedClassification, playedFrom, playedTo]);
+
+  const arrowOptions = useMemo(() => arrowOptionsFor(arrowStyle), [arrowStyle]);
 
   // Memoized so the board's `options` object only changes when something it
-  // actually shows changes. (It used to be rebuilt on every render of this
-  // component — i.e. on every engine-progress tick of a running scan too —
-  // which re-rendered the whole react-chessboard tree each time.)
+  // actually shows changes — otherwise every engine-progress tick of a running
+  // scan would re-render the whole react-chessboard tree.
   const options = useMemo(
     () => ({
       position: currentFen,
@@ -404,109 +485,114 @@ export function AnalysisBoard() {
       pieces,
       allowDragging: true,
       showNotation: true,
-      animationDurationInMs: 200,
+      animationDurationInMs: 280,
       darkSquareStyle: DARK_SQUARE_STYLE,
       lightSquareStyle: LIGHT_SQUARE_STYLE,
+      darkSquareNotationStyle: DARK_SQUARE_NOTATION_STYLE,
+      lightSquareNotationStyle: LIGHT_SQUARE_NOTATION_STYLE,
       squareStyles,
       onPieceDrop: handlePieceDrop,
       onSquareClick: handleSquareClick,
       arrows,
-      // Colors live under `colors.<modifier>` (a plain top-level `color`
-      // silently does nothing), which makes right-click-drawn arrows use the
-      // app's accent instead of react-chessboard's default amber. Must be the
-      // COMPLETE object, not just `colors` — see ARROW_OPTIONS. The best-move
-      // arrow itself still carries its own `color` per-arrow (in `arrows`
-      // above), which is what v5 reads for it.
-      arrowOptions: ARROW_OPTIONS,
-      // v5 moved "how a dragged piece looks" out of the per-piece render
-      // props (there's no more `isDragging`) and into these two top-level
-      // options instead — a slightly lifted, shadowed piece while held, and
-      // a faint ghost left on its origin square, the way Lichess/chess.com
-      // both do it.
+      arrowOptions,
+      // v5 moved "how a dragged piece looks" out of the per-piece render props
+      // and into these two top-level options: a slightly lifted, shadowed piece
+      // while held, and a faint ghost left on its origin square.
       draggingPieceStyle: DRAGGING_PIECE_STYLE,
       draggingPieceGhostStyle: DRAGGING_PIECE_GHOST_STYLE,
       id: "analysis-board",
     }),
-    [currentFen, orientation, pieces, squareStyles, handlePieceDrop, handleSquareClick, arrows]
+    [currentFen, orientation, pieces, squareStyles, handlePieceDrop, handleSquareClick, arrows, arrowOptions]
   );
 
   const promotionColor = pendingPromotion?.to[1] === "8" ? "w" : "b";
 
-  // On-board classification badge — the same little icon Chess.com pins
-  // to the square a move just landed on, not only in the move list off to
-  // the side. A plain absolutely-positioned overlay on top of the board,
-  // placed with squareOrigin() above; react-chessboard doesn't need to
-  // know it exists.
-  const lastMoveTo = currentMoveIndex >= 0 ? moveList[currentMoveIndex]?.to : undefined;
-  const badgeOrigin =
+  // Overlays that sit ON the board but outside its clipping box (the badge
+  // pokes past the square's corner): plain absolutely-positioned elements
+  // placed with squareOrigin() — react-chessboard doesn't need to know they
+  // exist. Keyed per position, so each new move replays its little entrance
+  // without anything left stranded on a previous move's square.
+  const lastMoveTo = lastMove?.to;
+  const origin =
     lastMoveTo && containerWidth > 0 ? squareOrigin(lastMoveTo, orientation, containerWidth) : null;
+  const classColor = playedClassification ? CLASSIFICATION_STYLES[playedClassification].color : "#fff";
+  const badgeSize = origin ? origin.size * 0.46 : 0;
+
+  const wrapStyle = { "--lt": palette.light, "--dk": palette.dark } as CSSProperties;
 
   return (
-    <div className="flex w-full flex-col gap-3">
+    <div className="board-wrap" style={wrapStyle}>
+      <EvalBar />
       <div
         ref={containerRef}
-        className="relative aspect-square w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_24px_48px_-24px_rgba(0,0,0,0.35)]"
+        className="board-clip"
+        onMouseDown={handleBoardMouseDown}
+        onMouseUp={handleBoardMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          swipeStart.current = null;
+        }}
+        // No browser menu on the board: right-click is for marking squares.
+        onContextMenu={preventBrowserMenu}
       >
-        {containerWidth > 0 ? (
-          <BoardCanvas options={options} />
-        ) : (
-          <div className="shimmer h-full w-full" />
-        )}
+        {containerWidth > 0 ? <BoardCanvas options={options} /> : <div className="shimmer h-full w-full" />}
 
-        {/* Entrance-only (no AnimatePresence exit): stepping quickly through a
-            game must never leave a badge stranded on a previous move's
-            square, and a keyed remount per move still gives each new badge
-            its little pop-in. */}
-        {playedClassification && badgeOrigin && (
-          <motion.div
-            key={`${lastMoveTo}-${currentMoveIndex}`}
-            initial={{ scale: 0.3, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 420, damping: 24 }}
-            style={{
-              position: "absolute",
-              left: badgeOrigin.x + badgeOrigin.size * 0.5,
-              top: badgeOrigin.y,
-              width: badgeOrigin.size * 0.5,
-              height: badgeOrigin.size * 0.5,
-              pointerEvents: "none",
-              zIndex: 5,
-            }}
-          >
-            <ClassificationIcon classification={playedClassification} size={badgeOrigin.size * 0.5} />
-          </motion.div>
+        {pendingPromotion && (
+          <div className="promotion-bar" role="group" aria-label="Ganti promosi">
+            <span className="text-[var(--mu)]">Promosi ke vezir — ganti?</span>
+            <div className="ml-auto flex gap-1">
+              {PROMOTION_PIECES.map(([piece, name]) => (
+                <button
+                  key={piece}
+                  type="button"
+                  onClick={() => changePromotion(piece)}
+                  aria-label={`Promosi ke ${name.toLowerCase()}`}
+                  className="rounded-lg p-1 hover:bg-[var(--p2)]"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={pieceSrc(pieceSet, `${promotionColor}${piece.toUpperCase()}`)} alt="" className="size-7" />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setPromotionState(null)}
+              aria-label="Tutup"
+              className="rounded-full px-1.5 text-[var(--mu)] hover:bg-[var(--p2)]"
+            >
+              &#10005;
+            </button>
+          </div>
         )}
       </div>
 
-      {pendingPromotion && (
-        <div className="flex items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 shadow-sm">
-          <span className="text-xs text-[var(--ink-muted)]">Promoted to queen &mdash; change?</span>
-          <div className="ml-auto flex gap-1">
-            {PROMOTION_PIECES.map((piece) => (
-              <button
-                key={piece}
-                onClick={() => changePromotion(piece)}
-                aria-label={`Promote to ${piece}`}
-                className="rounded-lg p-1.5 transition-colors hover:bg-[var(--bg-elevated-2)]"
-              >
-                <img
-                  src={`/pieces/cburnett/${promotionColor}${piece.toUpperCase()}.svg`}
-                  alt={piece}
-                  className="size-6"
-                />
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={() => setPendingPromotion(null)}
-            aria-label="Dismiss"
-            className="rounded-full p-1 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--bg-elevated-2)] hover:text-[var(--ink)]"
-          >
-            &#10005;
-          </button>
+      {origin && lastMove?.captured && (
+        <div
+          key={`burst-${lastMove.fen}`}
+          className="board-burst"
+          style={{ left: origin.x, top: origin.y, width: origin.size, height: origin.size, "--bc": classColor } as CSSProperties}
+          aria-hidden="true"
+        />
+      )}
+
+      {showBadges && playedClassification && origin && (
+        <div
+          key={`badge-${lastMoveTo}-${lastMove?.fen}`}
+          className={`board-badge${BADGE_RING.has(playedClassification) ? " fx" : ""}${BADGE_SHAKE.has(playedClassification) ? " bad" : ""}`}
+          style={
+            {
+              left: origin.x + origin.size * 0.7,
+              top: origin.y - origin.size * 0.16,
+              width: badgeSize,
+              height: badgeSize,
+              "--bc": classColor,
+            } as CSSProperties
+          }
+        >
+          <ClassificationIcon classification={playedClassification} size={badgeSize} flat decorative />
         </div>
       )}
     </div>
   );
 }
-
