@@ -269,7 +269,7 @@ const ENGINE_TOP_MOVE_NOISE_ALLOWANCE = JUDGEMENT_WIN_PERCENT.inaccuracy;
  * it the Chess.com vocabulary takes over — Best, Excellent (up to Chess.com's
  * 0.02 expected points) and Good.
  */
-function baseTierFromLoss(winPercentLost: number): MoveClassification {
+export function baseTierFromLoss(winPercentLost: number): MoveClassification {
   if (winPercentLost >= JUDGEMENT_WIN_PERCENT.blunder) return "blunder";
   if (winPercentLost >= JUDGEMENT_WIN_PERCENT.mistake) return "mistake";
   if (winPercentLost >= JUDGEMENT_WIN_PERCENT.inaccuracy) return "inaccuracy";

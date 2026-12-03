@@ -23,10 +23,23 @@
 > opening), `lib/analysis/phase-grade.ts`. Seven piece sets and the move/capture
 > sounds are under `public/` (`public/pieces/README.md` has a licence note).
 >
-> Parts of the design that are not engine data: "Perkiraan rating" is the
-> design's rough read of accuracy (400 + 15 × accuracy), not a Stockfish rating,
-> and the win-chance bar has no draw segment because the review does not
-> produce draw odds.
+> What is real data and what is an estimate:
+>
+> - **Opening name / ECO** — from the PGN's `[Opening]` tag when present, otherwise looked up
+>   from the game's positions in the Lichess chess-openings dataset (CC0, ~3,500 openings).
+>   `npm install` downloads it into `src/data/openings.json` (`npm run build:openings` redoes
+>   it; offline it silently falls back to the PGN's tags, and the repo ships an empty table).
+> - **Phase grades** — the label an average move in that phase would get on the app's own
+>   win%-lost scale (`lib/analysis/phase-grade.ts`).
+> - The win-chance bar has no draw segment because the review does not produce draw odds.
+> - **Book** — a move is Book when its position is on one of the hand-written lines in
+>   `lib/analysis/opening-book.ts` *or* is a named position in the Lichess dataset above
+>   (loaded before a review starts; with no dataset only the hand-written lines apply).
+> - **Live engine** — `components/board/live-engine.tsx` runs one Stockfish on the position on
+>   the board and shares it through `lib/engine/live-engine-store.ts`: blue arrows for its top
+>   1–5 lines (`lib/engine/engine-arrows.ts`, legality-checked), the lines in the Engine tab
+>   (click one to play its first move), and a fallback evaluation for the eval bar when a ply
+>   has no review result. It waits while a review or Deep Search runs. Settings: view popover.
 
 # Ply — chess game analysis
 

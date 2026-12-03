@@ -5,14 +5,20 @@ import { useMemo } from "react";
 import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
 import { computeGameInsights } from "@/lib/analysis/game-stats";
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
-import { formatPgnDate, openingFromHeaders, playerName, timeControlLabel } from "@/lib/chess/game-info";
+import { formatPgnDate, playerName, timeControlLabel } from "@/lib/chess/game-info";
 import { useGameStore } from "@/lib/chess/game-store";
+import { useOpening } from "@/lib/chess/use-opening";
 import { AccuracyCards } from "./accuracy-cards";
 import { EvalGraph } from "./eval-graph";
 import { ReviewControls } from "./game-analysis-panel";
 import { KeyMoments } from "./key-moments";
-import { ClassificationTable, PhaseGradesTable, StatsTable, estimatedRating } from "./result-tables";
+import { ClassificationTable, PhaseGradesTable, StatsTable } from "./result-tables";
 import { TimeChart } from "./time-chart";
+
+/** "ACPL 24" under an accuracy card: the average centipawn loss the review measured. */
+function acplCaption(acpl: number | null): string | undefined {
+  return acpl === null ? undefined : `ACPL ${Math.round(acpl)}`;
+}
 
 /**
  * The Summary tab, top to bottom: what the game was (chips from its tags),
@@ -35,9 +41,9 @@ export function SummaryTab({ onImport }: { onImport: () => void }) {
     [current, startFen, moveList]
   );
 
-  const timeControl = timeControlLabel(headers.TimeControl);
+  const timeControl = timeControlLabel(headers.TimeControl, headers.Site);
   const date = formatPgnDate(headers.Date);
-  const opening = openingFromHeaders(headers);
+  const opening = useOpening();
   const openingText = [opening.eco, opening.name].filter(Boolean).join(" · ");
   const outcome = headers.Result && headers.Result !== "*" ? headers.Result : null;
   const hasGame = moveList.length > 0;
@@ -63,8 +69,8 @@ export function SummaryTab({ onImport }: { onImport: () => void }) {
       {current && insights && (
         <>
           <AccuracyCards
-            white={{ name: whiteName, accuracy: current.accuracy.white, caption: `Perkiraan rating ${estimatedRating(current.accuracy.white)}` }}
-            black={{ name: blackName, accuracy: current.accuracy.black, caption: `Perkiraan rating ${estimatedRating(current.accuracy.black)}` }}
+            white={{ name: whiteName, accuracy: current.accuracy.white, caption: acplCaption(insights.white.acpl) }}
+            black={{ name: blackName, accuracy: current.accuracy.black, caption: acplCaption(insights.black.acpl) }}
           />
         </>
       )}

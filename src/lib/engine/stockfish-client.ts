@@ -12,6 +12,8 @@ interface EngineManifest {
 
 export const DEFAULT_DEPTH = 18;
 export const DEFAULT_MULTIPV = 2;
+/** The most lines the live engine can be asked for. */
+export const MAX_MULTIPV = 5;
 
 function sideToMoveFromFen(fen: string): "w" | "b" {
   return fen.trim().split(/\s+/)[1] === "b" ? "b" : "w";
@@ -173,6 +175,8 @@ export class StockfishClient {
   private lastEvaluation: EngineEvaluation | null = null;
   private readonly onceResolvers: Array<(evaluation: EngineEvaluation) => void> = [];
   private multiPv = DEFAULT_MULTIPV;
+  /** The MultiPV value the engine process currently has set (0 = not yet sent). */
+  private appliedMultiPv = 0;
   private initialized = false;
   private readyPromise: Promise<void> | null = null;
 
@@ -249,6 +253,7 @@ export class StockfishClient {
   private handleEngineLine(line: string, resolveInit: () => void) {
     if (line === "uciok") {
       this.send(`setoption name MultiPV value ${this.multiPv}`);
+      this.appliedMultiPv = this.multiPv;
       this.send("isready");
       return;
     }
@@ -299,6 +304,7 @@ export class StockfishClient {
   async analyze(fen: string, depth: number = DEFAULT_DEPTH): Promise<void> {
     await this.init();
     if (this.status === "analyzing") this.send("stop");
+    this.applyMultiPv();
 
     this.currentFen = fen;
     this.currentTurn = sideToMoveFromFen(fen);
@@ -323,6 +329,7 @@ export class StockfishClient {
   async analyzeOnce(fen: string, depth: number = DEFAULT_DEPTH): Promise<EngineEvaluation> {
     await this.init();
     if (this.status === "analyzing") this.send("stop");
+    this.applyMultiPv();
 
     this.currentFen = fen;
     this.currentTurn = sideToMoveFromFen(fen);
@@ -336,6 +343,20 @@ export class StockfishClient {
       this.send(`position fen ${fen}`);
       this.send(`go depth ${depth}`);
     });
+  }
+
+  /**
+   * How many lines (MultiPV) the NEXT search reports, 1..MAX_MULTIPV. It is
+   * sent to the engine just before that search starts, never during one.
+   */
+  setMultiPv(lines: number) {
+    this.multiPv = Math.max(1, Math.min(MAX_MULTIPV, Math.round(lines)));
+  }
+
+  private applyMultiPv() {
+    if (this.appliedMultiPv === this.multiPv) return;
+    this.send(`setoption name MultiPV value ${this.multiPv}`);
+    this.appliedMultiPv = this.multiPv;
   }
 
   stop() {

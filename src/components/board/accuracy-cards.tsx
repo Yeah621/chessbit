@@ -30,7 +30,7 @@ export interface AccuracyCardData {
   name: string;
   /** 0-100, or null when this side has nothing to measure (shown as a dash). */
   accuracy: number | null;
-  /** Small line under the bar, e.g. "Perkiraan rating 1720" or "ACPL 24". */
+  /** Small line under the bar, e.g. "ACPL 24". */
   caption?: string;
 }
 

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatPgnDate, openingFromHeaders, playerName, playerRating, timeControlLabel } from "./game-info";
+import { chooseOpening, formatPgnDate, openingFromHeaders, playerName, playerRating, timeControlLabel } from "./game-info";
 
 test("player names and ratings fall back sensibly when tags are missing or unknown", () => {
   const headers = { White: "Rizky_Pawn", WhiteElo: "1612", Black: "?", BlackElo: "?" };
@@ -25,6 +25,16 @@ test("formatPgnDate", () => {
   assert.equal(formatPgnDate(undefined), null);
 });
 
+test("timeControlLabel uses Chess.com's lines when the [Site] is Chess.com", () => {
+  assert.equal(timeControlLabel("300+5", "Chess.com"), "Blitz 5+5"); // 500 s: Blitz on Chess.com, Rapid on Lichess
+  assert.equal(timeControlLabel("300+5", "Lichess.org"), "Rapid 5+5");
+  assert.equal(timeControlLabel("300+5"), "Rapid 5+5");
+  assert.equal(timeControlLabel("120+12", "Chess.com"), "Rapid 2+12"); // 600 s
+  assert.equal(timeControlLabel("179", "Chess.com"), "Bullet 3+0"); // just under 3 minutes
+  assert.equal(timeControlLabel("180", "Chess.com"), "Blitz 3+0");
+  assert.equal(timeControlLabel("600", "Chess.com"), "Rapid 10+0");
+});
+
 test("timeControlLabel classifies by base + 40 x increment", () => {
   assert.equal(timeControlLabel("600"), "Rapid 10+0");
   assert.equal(timeControlLabel("180+2"), "Blitz 3+2");
@@ -41,4 +51,15 @@ test("openingFromHeaders prefers [Opening] and otherwise reads Chess.com's ECOUr
     { eco: "C54", name: "Italian Game Giuoco Piano" }
   );
   assert.deepEqual(openingFromHeaders({}), { eco: null, name: null });
+});
+
+test("chooseOpening prefers an [Opening] tag, then the looked-up name, then Chess.com's URL", () => {
+  const looked = { eco: "C54", name: "Italian Game: Giuoco Piano" };
+  assert.deepEqual(chooseOpening({ ECO: "B20", Opening: "Sicilian Defense" }, looked), { eco: "B20", name: "Sicilian Defense" });
+  assert.deepEqual(chooseOpening({ ECO: "C50", ECOUrl: "https://www.chess.com/openings/Italian-Game" }, looked), looked);
+  assert.deepEqual(chooseOpening({ ECO: "C50", ECOUrl: "https://www.chess.com/openings/Italian-Game" }, null), {
+    eco: "C50",
+    name: "Italian Game",
+  });
+  assert.deepEqual(chooseOpening({}, null), { eco: null, name: null });
 });

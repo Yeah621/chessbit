@@ -1,39 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import { copyPgn, copyText, downloadPgn } from "@/components/pgn-actions";
 import { bestLineOf, useCurrentPositionEvaluation, useViewedMove } from "@/lib/analysis/use-current-evaluation";
 import { lineDisplayWinPercent, lineWhiteWinPercent } from "@/lib/analysis/win-percent";
+import { ENGINE_DEPTHS, ENGINE_LINE_CHOICES, useBoardUiStore } from "@/lib/chess/board-ui-store";
 import { useGameStore } from "@/lib/chess/game-store";
 import { parseTimeControl, timeSpentPerPly } from "@/lib/chess/pgn-clocks";
 import { formatLineEval, formatLineEvalShort } from "@/lib/engine/format-eval";
 import { uciLineToSan } from "@/lib/engine/uci-to-san";
-import { useStockfish } from "@/lib/engine/use-stockfish";
+import { useLiveEngineStore, useLiveEvaluation } from "@/lib/engine/live-engine-store";
 import { CLASSIFICATION_STYLES } from "@/lib/analysis/classification-style";
 import { DeepSearchPanel } from "./deep-search-panel";
 
-const DEPTHS = [14, 18, 22] as const;
-
 /**
- * A live Stockfish on whatever position is on the board — separate from the
- * game review: it re-searches on every position change and shows the engine's
- * top lines (the app's multi-line setting) at the chosen depth. It exists only
- * while the Engine tab is open, so nothing searches in the background.
+ * The live engine's lines for the position on the board — the same search that
+ * draws the blue arrows. The depth and the number of lines are the board's
+ * preferences; each row shows its score and its continuation in SAN, and
+ * clicking one plays its first move on the board (as a side line).
  */
-function ExplorerEngine() {
+function LiveLines() {
   const currentFen = useGameStore((s) => s.currentFen);
-  const { status, evaluation, analyze, stop } = useStockfish();
-  const [depth, setDepth] = useState<number>(18);
+  const makeMove = useGameStore((s) => s.makeMove);
+  const liveEngine = useBoardUiStore((s) => s.liveEngine);
+  const depth = useBoardUiStore((s) => s.engineDepth);
+  const lineCount = useBoardUiStore((s) => s.engineLines);
+  const setLiveEngine = useBoardUiStore((s) => s.setLiveEngine);
+  const setDepth = useBoardUiStore((s) => s.setEngineDepth);
+  const setLineCount = useBoardUiStore((s) => s.setEngineLines);
+  const status = useLiveEngineStore((s) => s.status);
+  const paused = useLiveEngineStore((s) => s.paused);
+  const evaluation = useLiveEvaluation();
 
-  useEffect(() => {
-    analyze(currentFen, depth);
-    return () => stop();
-    // `analyze` / `stop` are stable; the search restarts only when the position or depth changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentFen, depth]);
+  const lines = [...(evaluation?.lines ?? [])].sort((a, b) => a.multipv - b.multipv).slice(0, lineCount);
 
-  const lines = [...(evaluation?.lines ?? [])].sort((a, b) => a.multipv - b.multipv);
+  function playFirstMove(uci: string | null) {
+    const match = uci ? /^([a-h][1-8])([a-h][1-8])([qrbn])?$/.exec(uci) : null;
+    if (!match) return;
+    makeMove(match[1] as never, match[2] as never, (match[3] ?? "q") as never);
+  }
 
   return (
     <div>
@@ -42,34 +46,62 @@ function ExplorerEngine() {
           Mesin langsung
         </h4>
         <div className="flex items-center gap-2">
-          {evaluation && (
+          {liveEngine && evaluation && (
             <span className="text-[12px] tabular-nums text-[var(--mu)]" title="Depth tercapai / depth diminta">
               d{evaluation.depth}/{depth}
             </span>
           )}
-          {status === "analyzing" && <span className="status-dot live" aria-label="Sedang menganalisis" />}
+          {liveEngine && status === "analyzing" && !paused && <span className="status-dot live" aria-label="Sedang menganalisis" />}
+          <button
+            type="button"
+            className={`chip-toggle${liveEngine ? " on" : ""}`}
+            role="switch"
+            aria-checked={liveEngine}
+            onClick={() => setLiveEngine(!liveEngine)}
+          >
+            {liveEngine ? "Menyala" : "Mati"}
+          </button>
         </div>
       </div>
-      <div className="mb-2 flex gap-1.5" role="group" aria-label="Depth pencarian">
-        {DEPTHS.map((d) => (
+
+      <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Depth pencarian">
+        {ENGINE_DEPTHS.map((d) => (
           <button key={d} type="button" className={`chip-toggle${depth === d ? " on" : ""}`} aria-pressed={depth === d} onClick={() => setDepth(d)}>
             d{d}
           </button>
         ))}
+        <span className="mx-1 self-center text-[12px] text-[var(--mu)]">Garis</span>
+        {ENGINE_LINE_CHOICES.map((n) => (
+          <button key={n} type="button" className={`chip-toggle${lineCount === n ? " on" : ""}`} aria-pressed={lineCount === n} onClick={() => setLineCount(n)}>
+            {n}
+          </button>
+        ))}
       </div>
+
       <div className="flex flex-col gap-1.5">
-        {lines.length === 0 ? (
+        {!liveEngine ? (
+          <p className="text-[12px] text-[var(--mu)]">Engine langsung mati — nyalakan untuk melihat garis dan panah rekomendasi.</p>
+        ) : paused ? (
+          <p className="text-[12px] text-[var(--mu)]">Dijeda selama review atau pencarian mendalam berjalan.</p>
+        ) : lines.length === 0 ? (
           <p className="text-[12px] text-[var(--mu)]">
             {status === "error" ? "Mesin gagal dimuat." : status === "loading" ? "Memuat mesin…" : "Sedang berpikir…"}
           </p>
         ) : (
           lines.map((line) => (
-            <div key={line.multipv} className="flex items-baseline gap-2.5 rounded-lg bg-[var(--p2)] px-2.5 py-1.5">
+            <button
+              key={line.multipv}
+              type="button"
+              className="flex items-baseline gap-2.5 rounded-lg bg-[var(--p2)] px-2.5 py-1.5 text-left hover:brightness-95 disabled:cursor-default"
+              onClick={() => playFirstMove(line.bestMoveUci)}
+              disabled={!line.bestMoveUci}
+              title={line.bestMoveUci ? "Mainkan langkah pertama garis ini di papan" : undefined}
+            >
               <b className="shrink-0 text-[12px]">{formatLineEval(line)}</b>
               <span className="truncate font-mono text-[12px] text-[var(--mu)]">
                 {line.terminal ? (line.terminal.kind === "checkmate" ? "Skakmat" : "Pat") : uciLineToSan(currentFen, line.pv)}
               </span>
-            </div>
+            </button>
           ))
         )}
       </div>
@@ -100,8 +132,11 @@ export function EngineTab() {
   const headers = useGameStore((s) => s.headers);
   const currentMoveIndex = useGameStore((s) => s.currentMoveIndex);
   const evaluation = useCurrentPositionEvaluation();
+  const live = useLiveEvaluation();
   const { entry, analyzed } = useViewedMove();
-  const best = bestLineOf(evaluation);
+  // The review's stored evaluation when this ply has one, otherwise what the live engine has found so far.
+  const best = bestLineOf(evaluation) ?? bestLineOf(live);
+  const shownDepth = evaluation ? evaluation.depth : live?.depth;
 
   const whitePercent = best ? lineDisplayWinPercent(best) : null;
   const blackAhead = best !== null && lineWhiteWinPercent(best) < 50;
@@ -130,7 +165,7 @@ export function EngineTab() {
           </span>
         )}
         <span className="text-[13px] text-[var(--mu)]">
-          {best ? `Evaluasi posisi ini · depth ${evaluation?.depth ?? "?"}` : "Belum dievaluasi — jalankan review atau lihat mesin langsung di bawah."}
+          {best ? `Evaluasi posisi ini · depth ${shownDepth ?? "?"}` : "Belum dievaluasi — jalankan review atau lihat mesin langsung di bawah."}
         </span>
       </div>
       {whitePercent !== null && <WinChanceBar whitePercent={whitePercent} />}
@@ -152,7 +187,7 @@ export function EngineTab() {
       )}
 
       <div className="sub-card" style={{ marginTop: 14 }}>
-        <ExplorerEngine />
+        <LiveLines />
       </div>
 
       <DeepSearchPanel />

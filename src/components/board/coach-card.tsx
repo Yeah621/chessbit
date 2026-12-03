@@ -9,6 +9,7 @@ import { lineWhiteWinPercent } from "@/lib/analysis/win-percent";
 import { useBoardUiStore } from "@/lib/chess/board-ui-store";
 import { useGameStore } from "@/lib/chess/game-store";
 import { formatLineEvalShort } from "@/lib/engine/format-eval";
+import { useLiveEvaluation } from "@/lib/engine/live-engine-store";
 import { ClassificationIcon } from "./classification-icon";
 
 /**
@@ -20,7 +21,8 @@ import { ClassificationIcon } from "./classification-icon";
 export function CoachCard() {
   const viewed = useViewedMove();
   const evaluation = useCurrentPositionEvaluation();
-  const best = bestLineOf(evaluation);
+  const live = useLiveEvaluation();
+  const best = bestLineOf(evaluation) ?? bestLineOf(live);
   const moveCount = useGameStore((s) => s.moveList.length);
   const source = useGameStore((s) => s.source);
   const showBestAlternative = useBoardUiStore((s) => s.showBestAlternative);

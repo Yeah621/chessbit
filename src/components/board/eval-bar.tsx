@@ -6,6 +6,7 @@ import { useGameStore } from "@/lib/chess/game-store";
 import { bestLineOf, useCurrentPositionEvaluation } from "@/lib/analysis/use-current-evaluation";
 import { lineDisplayWinPercent } from "@/lib/analysis/win-percent";
 import { formatLineEvalShort } from "@/lib/engine/format-eval";
+import { useLiveEvaluation } from "@/lib/engine/live-engine-store";
 
 /**
  * The bar that hangs off the board's left edge. Reads whatever the current
@@ -19,7 +20,10 @@ import { formatLineEvalShort } from "@/lib/engine/format-eval";
 export function EvalBar() {
   const orientation = useGameStore((s) => s.orientation);
   const evaluation = useCurrentPositionEvaluation();
-  const best = bestLineOf(evaluation);
+  const live = useLiveEvaluation();
+  // The review's stored evaluation for this ply when there is one; otherwise
+  // (a side line, a loaded FEN, a game not reviewed yet) the live engine's.
+  const best = bestLineOf(evaluation) ?? bestLineOf(live);
 
   const hasEval = best !== null;
   const whitePercent = best ? lineDisplayWinPercent(best) : 50;

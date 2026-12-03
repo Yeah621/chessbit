@@ -5,7 +5,7 @@ import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { ClassificationIcon } from "./classification-icon";
 import { CLASSIFICATION_STYLES } from "@/lib/analysis/classification-style";
 import type { GameInsights } from "@/lib/analysis/game-stats";
-import { gradeOfAccuracy } from "@/lib/analysis/phase-grade";
+import { gradeOfPhase } from "@/lib/analysis/phase-grade";
 import { GAME_PHASES } from "@/lib/analysis/game-phases";
 import { SUMMARY_ORDER, countClassifications } from "@/lib/analysis/summary";
 import { useBoardUiStore } from "@/lib/chess/board-ui-store";
@@ -137,15 +137,15 @@ export function ClassificationTable({ moves }: { moves: readonly (AnalyzedMove |
   );
 }
 
-/** One icon per phase per side: the label that phase's accuracy earns (or a dash when it wasn't played). */
+/** One icon per phase per side: the label an average move of theirs in that phase would get (or a dash when it wasn't played). */
 export function PhaseGradesTable({ insights }: { insights: GameInsights }) {
   const ref = useReveal<HTMLTableElement>();
-  const gradeCell = (accuracy: number | null) => (
+  const gradeCell = (meanWinPercentLost: number | null) => (
     <td>
-      {accuracy === null ? (
+      {meanWinPercentLost === null ? (
         "—"
       ) : (
-        <ClassificationIcon classification={gradeOfAccuracy(accuracy)} size={20} flat decorative />
+        <ClassificationIcon classification={gradeOfPhase(meanWinPercentLost)} size={20} flat decorative />
       )}
     </td>
   );
@@ -157,9 +157,9 @@ export function PhaseGradesTable({ insights }: { insights: GameInsights }) {
           <Row
             key={phase}
             index={index + 1}
-            left={gradeCell(insights.white.phases[phase].accuracy)}
+            left={gradeCell(insights.white.phases[phase].meanWinPercentLost)}
             label={PHASE_NAME[phase]}
-            right={gradeCell(insights.black.phases[phase].accuracy)}
+            right={gradeCell(insights.black.phases[phase].meanWinPercentLost)}
           />
         ))}
       </tbody>
@@ -167,7 +167,7 @@ export function PhaseGradesTable({ insights }: { insights: GameInsights }) {
   );
 }
 
-/** Whole-game numbers per side. "Perkiraan rating" is the design's rough read of accuracy, not an engine rating. */
+/** Whole-game numbers per side, all measured from the review. */
 export function StatsTable({
   insights,
   moves,
@@ -196,7 +196,6 @@ export function StatsTable({
 
   const rows: Array<[string, string, string]> = [
     ["Akurasi", `${insights.white.accuracy.toFixed(1)}%`, `${insights.black.accuracy.toFixed(1)}%`],
-    ["Perkiraan rating", String(estimatedRating(insights.white.accuracy)), String(estimatedRating(insights.black.accuracy))],
     ["ACPL", insights.white.acpl === null ? "—" : String(Math.round(insights.white.acpl)), insights.black.acpl === null ? "—" : String(Math.round(insights.black.acpl))],
     ["Langkah terbaik", bestShare("w"), bestShare("b")],
   ];
@@ -207,14 +206,15 @@ export function StatsTable({
       <tbody>
         <ColumnHeader />
         {rows.map(([label, white, black], index) => (
-          <Row key={label} index={index + 1} left={<td>{white}</td>} label={label} right={<td>{black}</td>} />
+          <Row
+            key={label}
+            index={index + 1}
+            left={<td>{white}</td>}
+            label={label}
+            right={<td>{black}</td>}
+          />
         ))}
       </tbody>
     </table>
   );
-}
-
-/** The design's rough accuracy-to-rating read; an estimate, labelled as one wherever it is shown. */
-export function estimatedRating(accuracy: number): number {
-  return Math.round(400 + accuracy * 15);
 }

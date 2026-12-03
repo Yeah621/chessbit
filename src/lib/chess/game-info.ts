@@ -45,10 +45,18 @@ function minutesText(seconds: number): string {
 }
 
 /**
- * "600+0" -> "Rapid 10+0". The class follows Lichess's rule of thumb:
- * the estimated length is base + 40 × increment, in seconds.
+ * "600+0" -> "Rapid 10+0". Both sites classify by the estimated length of a
+ * game, base + 40 × increment seconds, but draw the lines differently:
+ *
+ *   Chess.com   Bullet < 3 min, Blitz < 10 min, otherwise Rapid
+ *               (so 5+5 is Blitz, and 2+12, worth 10 minutes, is Rapid)
+ *   Lichess     UltraBullet < 30 s, Bullet < 3 min, Blitz < 8 min,
+ *               Rapid < 25 min, otherwise Classical
+ *
+ * The PGN's [Site] tag picks the rule; with no tag, or another site,
+ * Lichess's is used.
  */
-export function timeControlLabel(tag: string | undefined): string | null {
+export function timeControlLabel(tag: string | undefined, site?: string): string | null {
   const raw = usable(tag);
   if (raw === null) return null;
   if (/^\d+\/\d+$/.test(raw)) return "Daily";
@@ -57,8 +65,22 @@ export function timeControlLabel(tag: string | undefined): string | null {
   const base = Number(match[1]);
   const increment = Number(match[2] ?? 0);
   const estimated = base + 40 * increment;
-  const kind =
-    estimated < 30 ? "UltraBullet" : estimated < 180 ? "Bullet" : estimated < 480 ? "Blitz" : estimated < 1500 ? "Rapid" : "Classical";
+  const chessCom = /chess\.com/i.test(site ?? "");
+  const kind = chessCom
+    ? estimated < 180
+      ? "Bullet"
+      : estimated < 600
+        ? "Blitz"
+        : "Rapid"
+    : estimated < 30
+      ? "UltraBullet"
+      : estimated < 180
+        ? "Bullet"
+        : estimated < 480
+          ? "Blitz"
+          : estimated < 1500
+            ? "Rapid"
+            : "Classical";
   return `${kind} ${minutesText(base)}+${increment}`;
 }
 
@@ -87,4 +109,18 @@ export function openingFromHeaders(headers: PgnHeaders): OpeningInfo {
     if (name !== "") return { eco, name };
   }
   return { eco, name: null };
+}
+
+/**
+ * The opening to show for a game. An explicit [Opening] tag (Lichess writes
+ * one, from the same dataset) is taken as is; otherwise the name looked up
+ * from the game's positions (see opening-names.ts); otherwise whatever the
+ * tags give (Chess.com's [ECO] and [ECOUrl]). A looked-up name comes with its
+ * own ECO code, so the two always belong together.
+ */
+export function chooseOpening(headers: PgnHeaders, looked: OpeningInfo | null): OpeningInfo {
+  const fromTags = openingFromHeaders(headers);
+  if (usable(headers.Opening) !== null) return fromTags;
+  if (looked !== null && looked.name !== null) return looked;
+  return fromTags;
 }

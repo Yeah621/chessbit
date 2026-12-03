@@ -61,7 +61,7 @@
   --danger-soft: rgba(202, 52, 49, 0.12);
   --warning: #e58f2a;
   --select-tint: rgba(129, 182, 76, 0.5);
-  --legal-dot: rgba(20, 30, 60, 0.28);
+  --legal-dot: rgba(15, 18, 25, 0.55);
   --check-tint: rgba(202, 52, 49, 0.5);
 }
 
@@ -82,7 +82,7 @@
   --bg-overlay: rgba(5, 8, 15, 0.6);
   --danger: #ef5350;
   --danger-soft: rgba(239, 83, 80, 0.16);
-  --legal-dot: rgba(232, 235, 243, 0.34);
+  --legal-dot: rgba(15, 18, 25, 0.55);
 }
 
 @theme inline {
@@ -1937,4 +1937,62 @@ body.has-fab .toast {
 .time-chart rect.cur {
   stroke: #81b64c;
   stroke-width: 1.6;
+}
+
+/* ------------------------------------------------------------------ */
+/* Header on narrow screens: the name gives way (ellipsis) instead of   */
+/* running underneath the buttons.                                      */
+/* ------------------------------------------------------------------ */
+
+.brand {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.brand-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.brand-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brand-mark {
+  flex: none;
+}
+@media (max-width: 520px) {
+  .app-header {
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .brand {
+    gap: 8px;
+    font-size: 17px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .app-header .icon-btn,
+  .app-header .header-import {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+  }
+  .app-header .icon-btn svg,
+  .app-header .header-import svg {
+    width: 18px;
+    height: 18px;
+  }
+  .settings-pop {
+    right: 12px;
+    top: 52px;
+  }
+}
+@media (max-width: 400px) {
+  .brand-sub {
+    display: none;
+  }
 }

@@ -46,16 +46,23 @@ export const BOARD_PALETTES: readonly BoardPalette[] = [
 export type BoardColorId = BoardPalette["id"];
 
 /**
- * How move arrows are drawn. `width` is the shaft thickness as a share of a
- * square; react-chessboard wants its inverse (`arrowWidthDenominator`).
+ * How move arrows are drawn: Redup (thin and faded, for a quiet board), Biasa
+ * (the everyday weight) and Tebal (thick and solid, for being seen at a
+ * glance). `width` is the shaft thickness as a share of a square;
+ * react-chessboard wants its inverse (`arrowWidthDenominator`).
  */
 export const ARROW_STYLES = {
-  Modern: { width: 0.16, opacity: 0.75 },
-  Tipis: { width: 0.08, opacity: 0.9 },
-  Tebal: { width: 0.24, opacity: 0.6 },
+  Redup: { width: 0.12, opacity: 0.45 },
+  Biasa: { width: 0.17, opacity: 0.85 },
+  Tebal: { width: 0.27, opacity: 0.97 },
 } as const;
 export type ArrowStyleId = keyof typeof ARROW_STYLES;
 export const ARROW_STYLE_IDS = Object.keys(ARROW_STYLES) as ArrowStyleId[];
+
+/** Search depths the live engine offers (the Engine tab's chips). */
+export const ENGINE_DEPTHS = [14, 18, 22] as const;
+/** How many engine lines (and arrows) can be shown at once. */
+export const ENGINE_LINE_CHOICES = [1, 2, 3, 4, 5] as const;
 
 interface BoardUiState {
   pieceSet: PieceSetId;
@@ -69,6 +76,14 @@ interface BoardUiState {
   /** Draw a green arrow for the move that should have been played, on moves the
    *  review flagged (inaccuracy / mistake / miss / blunder). */
   showBestAlternative: boolean;
+  /** A live Stockfish searches the position on the board (separate from the game review). */
+  liveEngine: boolean;
+  /** Draw the live engine's recommended moves as arrows on the board. */
+  showEngineArrows: boolean;
+  /** How many of the engine's best lines the live engine reports, and so how many arrows. */
+  engineLines: number;
+  /** The depth the live engine searches to. */
+  engineDepth: number;
   /** Auto-play is stepping through the game. Never persisted. */
   playing: boolean;
 
@@ -79,6 +94,10 @@ interface BoardUiState {
   setShowBadges: (show: boolean) => void;
   setSoundOn: (on: boolean) => void;
   setShowBestAlternative: (show: boolean) => void;
+  setLiveEngine: (on: boolean) => void;
+  setShowEngineArrows: (show: boolean) => void;
+  setEngineLines: (lines: number) => void;
+  setEngineDepth: (depth: number) => void;
   setPlaying: (playing: boolean) => void;
 }
 
@@ -90,6 +109,10 @@ const PERSISTED_KEYS = [
   "showBadges",
   "soundOn",
   "showBestAlternative",
+  "liveEngine",
+  "showEngineArrows",
+  "engineLines",
+  "engineDepth",
 ] as const;
 
 /** Keeps only well-formed saved values, so a stale or hand-edited entry can't break the board. */
@@ -103,11 +126,20 @@ function sanitize(saved: unknown): Partial<BoardUiState> {
   if (typeof s.boardColor === "string" && BOARD_PALETTES.some((p) => p.id === s.boardColor)) {
     clean.boardColor = s.boardColor as BoardColorId;
   }
-  if (typeof s.arrowStyle === "string" && s.arrowStyle in ARROW_STYLES) {
-    clean.arrowStyle = s.arrowStyle as ArrowStyleId;
+  if (typeof s.arrowStyle === "string") {
+    // Names from an earlier version keep their meaning: Modern was the everyday weight, Tipis the thin one.
+    const renamed: Record<string, ArrowStyleId> = { Modern: "Biasa", Tipis: "Redup" };
+    if (s.arrowStyle in ARROW_STYLES) clean.arrowStyle = s.arrowStyle as ArrowStyleId;
+    else if (s.arrowStyle in renamed) clean.arrowStyle = renamed[s.arrowStyle];
   }
-  for (const key of ["showArrows", "showBadges", "soundOn", "showBestAlternative"] as const) {
+  for (const key of ["showArrows", "showBadges", "soundOn", "showBestAlternative", "liveEngine", "showEngineArrows"] as const) {
     if (typeof s[key] === "boolean") clean[key] = s[key] as boolean;
+  }
+  if (typeof s.engineLines === "number" && (ENGINE_LINE_CHOICES as readonly number[]).includes(s.engineLines)) {
+    clean.engineLines = s.engineLines;
+  }
+  if (typeof s.engineDepth === "number" && (ENGINE_DEPTHS as readonly number[]).includes(s.engineDepth)) {
+    clean.engineDepth = s.engineDepth;
   }
   return clean;
 }
@@ -117,11 +149,15 @@ export const useBoardUiStore = create<BoardUiState>()(
     (set) => ({
       pieceSet: "cburnett",
       boardColor: "green",
-      arrowStyle: "Modern",
+      arrowStyle: "Biasa",
       showArrows: true,
       showBadges: true,
       soundOn: true,
       showBestAlternative: true,
+      liveEngine: true,
+      showEngineArrows: true,
+      engineLines: 3,
+      engineDepth: 18,
       playing: false,
 
       setPieceSet: (pieceSet) => set({ pieceSet }),
@@ -131,6 +167,10 @@ export const useBoardUiStore = create<BoardUiState>()(
       setShowBadges: (showBadges) => set({ showBadges }),
       setSoundOn: (soundOn) => set({ soundOn }),
       setShowBestAlternative: (showBestAlternative) => set({ showBestAlternative }),
+      setLiveEngine: (liveEngine) => set({ liveEngine }),
+      setShowEngineArrows: (showEngineArrows) => set({ showEngineArrows }),
+      setEngineLines: (engineLines) => set({ engineLines }),
+      setEngineDepth: (engineDepth) => set({ engineDepth }),
       setPlaying: (playing) => set({ playing }),
     }),
     {

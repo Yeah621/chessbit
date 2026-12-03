@@ -6,6 +6,7 @@ import { Icon } from "@/components/icons";
 import {
   ARROW_STYLE_IDS,
   BOARD_PALETTES,
+  ENGINE_LINE_CHOICES,
   PIECE_SETS,
   PIECE_SET_LABEL,
   useBoardUiStore,
@@ -33,6 +34,12 @@ export function ViewSettings() {
   const setArrowStyle = useBoardUiStore((s) => s.setArrowStyle);
   const setShowArrows = useBoardUiStore((s) => s.setShowArrows);
   const setShowBadges = useBoardUiStore((s) => s.setShowBadges);
+  const liveEngine = useBoardUiStore((s) => s.liveEngine);
+  const showEngineArrows = useBoardUiStore((s) => s.showEngineArrows);
+  const engineLines = useBoardUiStore((s) => s.engineLines);
+  const setLiveEngine = useBoardUiStore((s) => s.setLiveEngine);
+  const setShowEngineArrows = useBoardUiStore((s) => s.setShowEngineArrows);
+  const setEngineLines = useBoardUiStore((s) => s.setEngineLines);
 
   useEffect(() => {
     if (!open) return;
@@ -112,6 +119,30 @@ export function ViewSettings() {
           Lencana klasifikasi
           <i />
         </button>
+        <button type="button" className={`toggle-row${liveEngine ? " on" : ""}`} role="switch" aria-checked={liveEngine} onClick={() => setLiveEngine(!liveEngine)}>
+          Engine langsung
+          <i />
+        </button>
+        <button
+          type="button"
+          className={`toggle-row${liveEngine && showEngineArrows ? " on" : ""}`}
+          role="switch"
+          aria-checked={liveEngine && showEngineArrows}
+          disabled={!liveEngine}
+          style={liveEngine ? undefined : { opacity: 0.5 }}
+          onClick={() => setShowEngineArrows(!showEngineArrows)}
+        >
+          Panah rekomendasi engine
+          <i />
+        </button>
+        <h5 style={{ marginTop: 12 }}>Garis engine (cabang)</h5>
+        <div className="segmented" role="group" aria-label="Jumlah garis engine">
+          {ENGINE_LINE_CHOICES.map((n) => (
+            <button key={n} type="button" className={engineLines === n ? "on" : undefined} aria-pressed={engineLines === n} onClick={() => setEngineLines(n)}>
+              {n}
+            </button>
+          ))}
+        </div>
       </div>
     </span>
   );

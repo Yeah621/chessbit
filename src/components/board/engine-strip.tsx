@@ -2,7 +2,9 @@
 
 import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
+import { useBoardUiStore } from "@/lib/chess/board-ui-store";
 import { useGameStore } from "@/lib/chess/game-store";
+import { useLiveEngineStore, useLiveEvaluation } from "@/lib/engine/live-engine-store";
 
 /**
  * The thin status line at the top of the review panel: whether Stockfish is
@@ -16,6 +18,11 @@ export function EngineStrip() {
   const total = useAnalysisStore((s) => s.total);
   const scanDepth = useAnalysisStore((s) => s.scanDepth);
   const result = useAnalysisStore((s) => s.result);
+  const liveEngine = useBoardUiStore((s) => s.liveEngine);
+  const engineDepth = useBoardUiStore((s) => s.engineDepth);
+  const engineLines = useBoardUiStore((s) => s.engineLines);
+  const liveStatus = useLiveEngineStore((s) => s.status);
+  const live = useLiveEvaluation();
 
   const current = isAnalysisCurrent(result, gameId, moveList) && result && result.moves.length > 0 ? result : null;
   const scanning = phase === "quick" || phase === "deepen";
@@ -29,6 +36,15 @@ export function EngineStrip() {
     dot = " live";
   } else if (phase === "error") {
     text = "Stockfish · galat";
+  } else if (liveEngine) {
+    // Not reviewing: show the live engine searching the position on the board.
+    text = live
+      ? `Stockfish · langsung · depth ${live.depth}/${engineDepth}`
+      : liveStatus === "error"
+        ? "Stockfish · galat"
+        : "Stockfish · langsung · berpikir…";
+    pill = `${engineLines} garis`;
+    dot = liveStatus === "analyzing" ? " live" : live ? " ready" : "";
   } else if (current) {
     text = `Stockfish · depth ${current.depth}`;
     pill = `${current.moves.length} langkah`;

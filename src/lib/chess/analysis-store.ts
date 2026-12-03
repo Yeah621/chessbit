@@ -22,6 +22,7 @@ import {
 } from "@/lib/analysis/analyze-game";
 import { deepSearchMove as runDeepSearch, planDeepSearchStages, type DeepSearchRole } from "@/lib/analysis/deep-search";
 import { topLine } from "@/lib/analysis/engine-lines";
+import { bookNeedsLoading, ensureBookLoaded } from "@/lib/analysis/opening-book";
 import { accuracyForGame } from "@/lib/analysis/win-percent";
 
 interface RunOptions {
@@ -192,6 +193,9 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
     deepSearch: IDLE_DEEP_SEARCH,
 
     runAnalysis: async (gameId, startFen, moveList, opts) => {
+      // The opening-name table doubles as the Book list; wait for it so every
+      // move is judged against the same list. (Skipped when none is registered.)
+      if (bookNeedsLoading()) await ensureBookLoaded();
       if (isScanning()) return;
       if (deepSearchRun) {
         await settleDeepSearch();

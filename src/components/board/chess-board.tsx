@@ -19,6 +19,8 @@ import { ARROW_STYLES, paletteOf, useBoardUiStore } from "@/lib/chess/board-ui-s
 import { useGameStore } from "@/lib/chess/game-store";
 import { getPieceSet, pieceSrc } from "@/lib/chess/pieces";
 import { stopPlayback } from "@/lib/chess/playback";
+import { engineArrows } from "@/lib/engine/engine-arrows";
+import { useLiveEngineStore } from "@/lib/engine/live-engine-store";
 import { squareAtPoint, squareOrigin } from "@/lib/chess/board-geometry";
 import { bestLineOf, useViewedMove } from "@/lib/analysis/use-current-evaluation";
 import { CLASSIFICATION_STYLES, ERROR_CLASSIFICATIONS } from "@/lib/analysis/classification-style";
@@ -35,6 +37,17 @@ const NO_SQUARES: readonly Square[] = [];
 const USER_ARROW_COLOR = "#f5a623";
 /** The move that should have been played instead of a flagged one. */
 const BEST_ALTERNATIVE_ARROW_COLOR = "#96bc4b";
+/**
+ * The live engine's recommended moves, best first: one blue, fading with each
+ * rank (alpha rides on the color, on top of the arrow style's own opacity).
+ */
+const ENGINE_ARROW_COLORS = [
+  "rgba(37,99,235,1)",
+  "rgba(37,99,235,0.72)",
+  "rgba(37,99,235,0.56)",
+  "rgba(37,99,235,0.46)",
+  "rgba(37,99,235,0.38)",
+] as const;
 /** The from-square of the move just played. */
 const LAST_MOVE_FROM_TINT = "rgba(255, 220, 0, 0.4)";
 
@@ -183,6 +196,10 @@ export function AnalysisBoard() {
   const showArrows = useBoardUiStore((s) => s.showArrows);
   const showBadges = useBoardUiStore((s) => s.showBadges);
   const showBestAlternative = useBoardUiStore((s) => s.showBestAlternative);
+  const liveEngine = useBoardUiStore((s) => s.liveEngine);
+  const showEngineArrows = useBoardUiStore((s) => s.showEngineArrows);
+  const engineLines = useBoardUiStore((s) => s.engineLines);
+  const liveEvaluation = useLiveEngineStore((s) => s.evaluation);
 
   const pieces = useMemo(() => getPieceSet(pieceSet), [pieceSet]);
   const palette = paletteOf(boardColor);
@@ -396,15 +413,17 @@ export function AnalysisBoard() {
       merge(selectedSquare, { backgroundColor: "var(--select-tint)" });
     }
 
+    // Dark on purpose, whatever the board colors: a dot on an empty square, a
+    // ring just inside the edges of a square that holds a capturable piece.
     legalTargets.forEach((square) => {
       merge(
         square,
         captureTargets.has(square)
           ? {
               backgroundImage:
-                "radial-gradient(circle, transparent 56%, var(--legal-dot) 59%, var(--legal-dot) 65%, transparent 68%)",
+                "radial-gradient(circle closest-side, transparent 76%, var(--legal-dot) 78%, var(--legal-dot) 94%, transparent 96%)",
             }
-          : { backgroundImage: "radial-gradient(circle, var(--legal-dot) 17%, transparent 19%)" }
+          : { backgroundImage: "radial-gradient(circle closest-side, var(--legal-dot) 0, var(--legal-dot) 32%, transparent 35%)" }
       );
     });
 
@@ -454,8 +473,30 @@ export function AnalysisBoard() {
       : null;
   const playedFrom = lastMove?.from;
   const playedTo = lastMove?.to;
+  // The engine's recommendations come first so they sit UNDER the review's own
+  // arrows. Only moves legal in this exact position are drawn (see engineArrows).
+  const legalUci = useMemo(() => {
+    try {
+      return new Set(new Chess(currentFen).moves({ verbose: true }).map((m) => `${m.from}${m.to}`));
+    } catch {
+      return new Set<string>();
+    }
+  }, [currentFen]);
+  const recommended = useMemo(
+    () => (liveEngine && showEngineArrows ? engineArrows(liveEvaluation, currentFen, engineLines, legalUci) : []),
+    [liveEngine, showEngineArrows, liveEvaluation, currentFen, engineLines, legalUci]
+  );
+
   const arrows = useMemo(() => {
     const drawn: Array<{ startSquare: Square; endSquare: Square; color: string }> = [];
+    // Drawn from the weakest to the best so the best arrow ends up on top.
+    for (const arrow of [...recommended].reverse()) {
+      drawn.push({
+        startSquare: arrow.from as Square,
+        endSquare: arrow.to as Square,
+        color: ENGINE_ARROW_COLORS[Math.min(arrow.rank, ENGINE_ARROW_COLORS.length) - 1]!,
+      });
+    }
     if (betterMoveUci && betterMoveUci.length >= 4) {
       drawn.push({
         startSquare: betterMoveUci.slice(0, 2) as Square,
@@ -471,7 +512,7 @@ export function AnalysisBoard() {
       });
     }
     return drawn;
-  }, [betterMoveUci, showArrows, playedClassification, playedFrom, playedTo]);
+  }, [recommended, betterMoveUci, showArrows, playedClassification, playedFrom, playedTo]);
 
   const arrowOptions = useMemo(() => arrowOptionsFor(arrowStyle), [arrowStyle]);
 

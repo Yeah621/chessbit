@@ -6,17 +6,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { gradeOfAccuracy } from "./phase-grade";
+import { gradeOfPhase } from "./phase-grade";
 
-test("gradeOfAccuracy follows the design's cut-offs, inclusive at the lower edge", () => {
-  assert.equal(gradeOfAccuracy(100), "best");
-  assert.equal(gradeOfAccuracy(97), "best");
-  assert.equal(gradeOfAccuracy(96.9), "excellent");
-  assert.equal(gradeOfAccuracy(92), "excellent");
-  assert.equal(gradeOfAccuracy(80), "good");
-  assert.equal(gradeOfAccuracy(79.9), "inaccuracy");
-  assert.equal(gradeOfAccuracy(55), "inaccuracy");
-  assert.equal(gradeOfAccuracy(30), "mistake");
-  assert.equal(gradeOfAccuracy(29.9), "blunder");
-  assert.equal(gradeOfAccuracy(0), "blunder");
+test("a phase is graded on the same win%-lost scale as a single move", () => {
+  assert.equal(gradeOfPhase(0), "best");
+  assert.equal(gradeOfPhase(0.49), "best");
+  assert.equal(gradeOfPhase(0.5), "excellent");
+  assert.equal(gradeOfPhase(2), "excellent");
+  assert.equal(gradeOfPhase(2.01), "good");
+  assert.equal(gradeOfPhase(4.99), "good");
+  assert.equal(gradeOfPhase(5), "inaccuracy"); // Lichess flags an inaccuracy from exactly 5 points
+  assert.equal(gradeOfPhase(10), "mistake");
+  assert.equal(gradeOfPhase(15), "blunder");
+});
+
+test("a negative average (rounding noise) never grades below Best", () => {
+  assert.equal(gradeOfPhase(-0.3), "best");
 });

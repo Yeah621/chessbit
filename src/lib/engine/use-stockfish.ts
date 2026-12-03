@@ -10,6 +10,8 @@ export interface UseStockfishResult {
   evaluation: EngineEvaluation | null;
   analyze: (fen: string, depth?: number) => void;
   stop: () => void;
+  /** Lines per search (1..5); applies from the next analyze(). */
+  setMultiPv: (lines: number) => void;
 }
 
 /**
@@ -52,5 +54,9 @@ export function useStockfish(): UseStockfishResult {
     clientRef.current?.stop();
   }, []);
 
-  return { status, evaluation, analyze, stop };
+  const setMultiPv = useCallback((lines: number) => {
+    clientRef.current?.setMultiPv(lines);
+  }, []);
+
+  return { status, evaluation, analyze, stop, setMultiPv };
 }

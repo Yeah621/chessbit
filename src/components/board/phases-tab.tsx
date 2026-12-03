@@ -6,8 +6,9 @@ import { isAnalysisCurrent } from "@/lib/analysis/analyze-game";
 import { GAME_PHASES, divideGame, phaseOfMove, type GamePhase } from "@/lib/analysis/game-phases";
 import { computeGameInsights, phaseMoveRanges, type GameInsights, type PhaseMoveRange } from "@/lib/analysis/game-stats";
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
-import { openingFromHeaders, playerName } from "@/lib/chess/game-info";
+import { playerName, type OpeningInfo } from "@/lib/chess/game-info";
 import { useGameStore } from "@/lib/chess/game-store";
+import { useOpening } from "@/lib/chess/use-opening";
 import { AccuracyCards } from "./accuracy-cards";
 import { KeyMoments } from "./key-moments";
 import { PHASE_NAME } from "./result-tables";
@@ -18,15 +19,16 @@ function PhaseSection({
   range,
   insights,
   division,
+  opening,
 }: {
   phase: GamePhase;
   first: boolean;
   range: PhaseMoveRange | null;
   insights: GameInsights | null;
   division: ReturnType<typeof divideGame>;
+  opening: OpeningInfo;
 }) {
   const headers = useGameStore((s) => s.headers);
-  const opening = openingFromHeaders(headers);
   const inPhase = useCallback((ply: number) => phaseOfMove(division, ply) === phase, [division, phase]);
 
   const acpl = (value: number | null | undefined) => (value === null || value === undefined ? undefined : `ACPL ${Math.round(value)}`);
@@ -73,6 +75,7 @@ export function PhasesTab() {
   const startFen = useGameStore((s) => s.startFen);
   const moveList = useGameStore((s) => s.moveList);
   const result = useAnalysisStore((s) => s.result);
+  const opening = useOpening();
 
   const current = isAnalysisCurrent(result, gameId, moveList) && result && result.moves.length > 0 ? result : null;
   const division = useMemo(() => divideGame([startFen, ...moveList.map((entry) => entry.fen)]), [startFen, moveList]);
@@ -95,7 +98,7 @@ export function PhasesTab() {
   return (
     <div className="tab-page">
       {GAME_PHASES.map((phase, index) => (
-        <PhaseSection key={phase} phase={phase} first={index === 0} range={ranges[phase]} insights={insights} division={division} />
+        <PhaseSection key={phase} phase={phase} first={index === 0} range={ranges[phase]} insights={insights} division={division} opening={opening} />
       ))}
     </div>
   );

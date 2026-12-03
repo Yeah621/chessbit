@@ -8,6 +8,7 @@ import { BoardControls } from "./board/board-controls";
 import { PlayerRow } from "./board/player-row";
 import { QuickControls } from "./board/quick-controls";
 import { ReviewPanel } from "./board/review-panel";
+import { LiveEngineHost } from "./board/live-engine";
 import { VariationEngineHost } from "./board/variation-engine";
 import { ImportModal } from "./import-modal";
 import { Toast } from "./toast";
@@ -62,6 +63,8 @@ export function AnalysisWorkspace() {
       <QuickControls />
       <ImportModal open={importOpen} onOpenChange={setImportOpen} />
       <Toast />
+      {/* The real-time engine for the position on the board; renders nothing. */}
+      <LiveEngineHost />
       {/* Searches the open "what if" line; renders nothing, and exists only while a line does. */}
       <VariationEngineHost />
     </>

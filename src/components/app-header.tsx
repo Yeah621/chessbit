@@ -26,8 +26,8 @@ export function AppHeader({ onImport }: { onImport: () => void }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/pieces/cburnett/wN.svg" alt="" />
         </span>
-        <div className="min-w-0">
-          <span>ChessLens</span>
+        <div className="brand-text">
+          <span className="brand-name">ChessLens</span>
           {subtitle && <span className="brand-sub">{subtitle}</span>}
         </div>
       </div>

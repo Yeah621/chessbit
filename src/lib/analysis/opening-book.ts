@@ -209,9 +209,53 @@ const BOOK_POSITIONS: ReadonlySet<string> = (() => {
   return keys;
 })();
 
+/**
+ * Positions of the Lichess chess-openings dataset (~3,500 named openings, CC0),
+ * keyed by placement + side to move + castling. Empty until the app loads it
+ * (setExtraBookPositions), which is why nothing here — and no test — depends
+ * on the dataset being present: with it empty, the hand-written lines above
+ * decide alone, exactly as before.
+ */
+let extraBookPositions: ReadonlySet<string> = new Set();
+let bookLoader: (() => Promise<void>) | null = null;
+let bookLoaded = false;
+
+/** Same 3-field key as src/data/openings.json (see opening-names.ts). */
+function datasetKey(fen: string): string {
+  return fen.trim().split(/\s+/).slice(0, 3).join(" ");
+}
+
+export function setExtraBookPositions(keys: ReadonlySet<string>): void {
+  extraBookPositions = keys;
+}
+
+/** The app registers how to load the dataset; a review awaits it before it classifies anything. */
+export function registerBookLoader(loader: () => Promise<void>): void {
+  bookLoader = loader;
+  bookLoaded = false;
+}
+
+/** True while a loader is registered and has not finished — callers only await then, so tests without a loader stay synchronous. */
+export function bookNeedsLoading(): boolean {
+  return bookLoader !== null && !bookLoaded;
+}
+
+export async function ensureBookLoaded(): Promise<void> {
+  if (!bookLoader || bookLoaded) return;
+  try {
+    await bookLoader();
+  } catch {
+    // No dataset (offline install, blocked fetch): the hand-written lines still apply.
+  }
+  bookLoaded = true;
+}
+
 /** Whether the position reached after `plyIndex` (0-based) is a known
- *  book position — i.e. "still in theory" at that point in the game. */
+ *  book position — i.e. "still in theory" at that point in the game.
+ *  A position is book when it is on one of the hand-written lines (within the
+ *  first MAX_BOOK_PLY plies) or is a named opening position in the dataset. */
 export function isBookMove(fenAfter: string, plyIndex: number): boolean {
-  if (plyIndex < 0 || plyIndex >= MAX_BOOK_PLY) return false;
-  return BOOK_POSITIONS.has(positionKey(fenAfter));
+  if (plyIndex < 0) return false;
+  if (plyIndex < MAX_BOOK_PLY && BOOK_POSITIONS.has(positionKey(fenAfter))) return true;
+  return extraBookPositions.has(datasetKey(fenAfter));
 }

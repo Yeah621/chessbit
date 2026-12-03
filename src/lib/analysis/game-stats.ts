@@ -90,6 +90,8 @@ export interface PhaseStats {
   accuracy: number | null;
   /** Average centipawn loss over those moves; null with no evaluated moves. */
   acpl: number | null;
+  /** Mean win% the player gave up per move in the phase (the quantity the move labels are built from); null with no moves. */
+  meanWinPercentLost: number | null;
 }
 
 export interface SideInsights {
@@ -155,12 +157,14 @@ export function computeGameInsights(
   function sideInsights(color: "w" | "b"): SideInsights {
     const phaseItems: Record<GamePhase, WeightedMoveAccuracy[]> = { opening: [], middlegame: [], endgame: [] };
     const phaseLosses: Record<GamePhase, number[]> = { opening: [], middlegame: [], endgame: [] };
+    const phaseWinLost: Record<GamePhase, number[]> = { opening: [], middlegame: [], endgame: [] };
     const ownItems: WeightedMoveAccuracy[] = [];
     const ownLosses: number[] = [];
 
     analysed.forEach((move, i) => {
       if (move.color !== color) return;
       const phase = phaseOfMove(division, i);
+      phaseWinLost[phase].push(move.winPercentLost);
       const item = weighted[i];
       if (item) {
         ownItems.push(item);
@@ -180,6 +184,7 @@ export function computeGameInsights(
         moves: items.length,
         accuracy: items.length > 0 ? combineAccuracies(items) : null,
         acpl: mean(phaseLosses[phase]),
+        meanWinPercentLost: mean(phaseWinLost[phase]),
       };
     }
     return { moves: ownItems.length, accuracy: combineAccuracies(ownItems), acpl: mean(ownLosses), phases };
