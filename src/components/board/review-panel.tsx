@@ -9,6 +9,7 @@ import { MoveList } from "./move-list";
 import { PhasesTab } from "./phases-tab";
 import { SummaryTab } from "./summary-tab";
 import { WhatIfPanel } from "./what-if-panel";
+import { WhyPanel } from "./why-panel";
 
 const TABS = [
   { id: "summary", label: "Ringkasan" },
@@ -20,8 +21,8 @@ type TabId = (typeof TABS)[number]["id"];
 
 /**
  * The panel beside (or below) the board: the engine status line, the coach
- * card for the move on the board, the "what if" card while a side line is
- * open, and the four tabs. Only the open tab is mounted, so the live engine
+ * card for the move on the board, why that move is Brilliant or Great when it
+ * is, the "what if" card while a side line is open, and the four tabs. Only the open tab is mounted, so the live engine
  * on the Engine tab searches only while you are looking at it.
  */
 export function ReviewPanel({ onImport }: { onImport: () => void }) {
@@ -33,6 +34,7 @@ export function ReviewPanel({ onImport }: { onImport: () => void }) {
     <aside className="review" aria-label="Panel review">
       <EngineStrip />
       <CoachCard />
+      <WhyPanel />
       <WhatIfPanel />
       <div className="tabs" role="tablist" aria-label="Bagian review">
         {TABS.map((t) => (

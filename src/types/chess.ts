@@ -98,7 +98,8 @@ export interface AnalyzedMove extends MoveListEntry {
   /** Win% (0-100) from the mover's own perspective, after the move actually played. */
   winPercentAfter: number;
   /** How many percentage points of win probability this move gave up vs. the best available move
-   *  (the figure the labels use — see ClassifyMoveResult for the one forgiveness it applies). */
+   *  (the figure the labels use; 0 for the engine's own top move, which Lichess never flags —
+   *  see ClassifyMoveResult). */
   winPercentLost: number;
   /** Per-move accuracy (0-100) by Lichess's formula, from the raw before-minus-after win% difference.
    *  Informational: the game accuracy is recomputed from the win% sequence (see gameAccuracy). */

@@ -7,7 +7,7 @@ import type {
   MoveListEntry,
 } from "@/types/chess";
 import { classifyMove } from "./classify-move";
-import { accuracyForGame } from "./win-percent";
+import { gameAccuracy } from "./win-percent";
 import { isEndgamePhase } from "./material";
 
 /** Fast first pass over every position — tuned for "start with lower depth
@@ -60,6 +60,10 @@ function isCriticalPly(
 ): boolean {
   if (ALWAYS_CRITICAL.has(move.classification)) return true;
   if (move.winPercentLost >= 8) return true;
+  // The engine's own first choice is never flagged (its winPercentLost is 0),
+  // but two searches disagreeing by this much about it is exactly what a
+  // deeper pass should settle, so the raw before-minus-after drop counts too.
+  if (move.winPercentBefore - move.winPercentAfter >= 8) return true;
   if (isEndgamePhase(move.fen) && !isDecided(move)) return true;
   return false;
 }
@@ -376,7 +380,7 @@ export async function analyzeGame(options: AnalyzeGameOptions): Promise<GameAnal
     });
   }
 
-  const accuracy = accuracyForGame(startFen, moves);
+  const accuracy = gameAccuracy(moves);
 
   return {
     gameId,

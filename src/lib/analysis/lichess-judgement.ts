@@ -8,14 +8,21 @@
  * Excellent, Good) lives in classify-move.ts and only ever refines moves this
  * file does NOT flag.
  *
- * Provenance: the thresholds and mate rules were read from `Advice.scala` at
- * an older lila commit (the current file could not be fetched), and the
- * winning-chances scale and the ±1000cp ceiling from scalachess `eval.scala`.
- * If Lichess has retuned the numbers since, they are the constants below.
+ * Provenance: re-read against the CURRENT Lichess source (lila master at
+ * commit 2f7b7f5, 2026-12-03): `modules/tree/src/main/Advice.scala` for the
+ * thresholds and mate rules, scalachess `core/src/main/scala/eval.scala` for
+ * the winning-chances curve. Two details that are easy to get wrong:
+ *  - CpAdvice feeds the curve the engine's RAW centipawns. The ±1000cp ceiling
+ *    belongs to win% and accuracy (`WinPercent.fromCentiPawns`), not to this
+ *    judgement, so a drop from +3000 to +790 is still an Inaccuracy (see
+ *    rawWinningChances).
+ *  - Lichess only asks for any of this when the move played is NOT the
+ *    engine's own first choice (`info.hasVariation`). That gate lives in
+ *    classify-move.ts, which calls this file.
  */
 
 import type { EngineLine } from "@/types/chess";
-import { CP_CEILING, winningChances } from "./win-percent";
+import { CP_CEILING, rawWinningChances } from "./win-percent";
 
 export type LichessJudgement = "inaccuracy" | "mistake" | "blunder";
 
@@ -30,8 +37,9 @@ export interface PovScore {
 
 /**
  * lila `CpAdvice.winningChanceJudgements`: how much the mover's winning chances
- * (the -1..+1 scale, see winningChances) must have dropped. In win% points —
- * the scale this app uses elsewhere — that is 5, 10 and 15.
+ * (the -1..+1 scale of rawWinningChances, on the engine's raw centipawns) must
+ * have dropped. In win% points — the scale this app uses elsewhere — that is
+ * 5, 10 and 15 (for scores inside ±1000cp, where win% and this scale agree).
  */
 export const WINNING_CHANCE_JUDGEMENTS: ReadonlyArray<readonly [delta: number, judgement: LichessJudgement]> = [
   [0.3, "blunder"],
@@ -56,10 +64,11 @@ function capped(cp: number): number {
   return Math.min(CP_CEILING, Math.max(-CP_CEILING, cp));
 }
 
-/** lila `CpAdvice`: only when both evaluations are plain centipawn scores. */
+/** lila `CpAdvice`: only when both evaluations are plain centipawn scores, and
+ *  read on the raw centipawns (no ±1000cp ceiling, unlike win%). */
 function cpJudgement(prev: PovScore, next: PovScore): LichessJudgement | null {
   if (prev.cp === null || next.cp === null) return null;
-  const delta = winningChances(prev.cp) - winningChances(next.cp);
+  const delta = rawWinningChances(prev.cp) - rawWinningChances(next.cp);
   for (const [threshold, judgement] of WINNING_CHANCE_JUDGEMENTS) {
     if (delta >= threshold) return judgement;
   }

@@ -23,7 +23,7 @@ import {
 import { deepSearchMove as runDeepSearch, planDeepSearchStages, type DeepSearchRole } from "@/lib/analysis/deep-search";
 import { topLine } from "@/lib/analysis/engine-lines";
 import { bookNeedsLoading, ensureBookLoaded } from "@/lib/analysis/opening-book";
-import { accuracyForGame } from "@/lib/analysis/win-percent";
+import { gameAccuracy } from "@/lib/analysis/win-percent";
 
 interface RunOptions {
   /** Raises both the quick and deepen depth a few plies — the "thorough"
@@ -117,8 +117,8 @@ interface AnalysisState {
   reset: () => void;
 }
 
-function accuracyOf(startFen: string, moves: AnalyzedMove[]) {
-  return accuracyForGame(startFen, moves);
+function accuracyOf(moves: AnalyzedMove[]) {
+  return gameAccuracy(moves);
 }
 
 /**
@@ -175,7 +175,7 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
         gameId,
         startFen,
         moves,
-        accuracy: accuracyOf(startFen, moves),
+        accuracy: accuracyOf(moves),
         // Never shows a shallower depth than the scan has already reached (a
         // neighbouring ply updated after a deepen pass can still hold a shallower "after").
         depth: Math.max(current && current.gameId === gameId ? current.depth : 0, move.evalAfter.depth),
@@ -269,7 +269,7 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
         });
         set({
           phase: cancelRequested ? "cancelled" : "done",
-          result: { gameId, startFen, moves, accuracy: accuracyOf(startFen, moves), depth: MAX_DEPTH },
+          result: { gameId, startFen, moves, accuracy: accuracyOf(moves), depth: MAX_DEPTH },
           scanDepth: 0,
         });
       } catch (err) {
@@ -367,7 +367,7 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
                   gameId,
                   startFen,
                   moves: stage.moves,
-                  accuracy: accuracyOf(startFen, stage.moves),
+                  accuracy: accuracyOf(stage.moves),
                   depth: Math.max(current.depth, stage.completedDepth),
                 },
                 deepSearch: { ...s.deepSearch, completedDepth: stage.completedDepth },

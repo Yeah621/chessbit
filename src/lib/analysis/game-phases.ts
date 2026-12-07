@@ -20,12 +20,20 @@
  * (49 windows) and adds up a score per window from how many White and Black
  * pieces sit in it and how far up the board it is (`score` below).
  *
- * PROVENANCE: the rules above were read from the scalachess source on GitHub
- * through a page fetch that summarises rather than copies, and every number in
- * the `score` table came back identical on two independent reads — including
- * the arm `(1, 1) => 5 + (4 - y).abs`, which differs from what one might
- * remember. Nothing here was run against Lichess itself, so treat the exact
- * boundary ply as "as Lichess defines it, as far as it could be read".
+ * PROVENANCE: compared arm by arm with the CURRENT scalachess source
+ * (`Divider.scala` at master 19e9ef9, 2026-12-01, read from a checkout, not a
+ * summary): every arm of the `score` table — including `(1, 1) => 5 + (4 - y).abs`
+ * — the 2x2 window scan over the 49 windows, the sparse-back-rank test, the
+ * 10 and 6 majors-and-minors lines, and how `Division` is built from them
+ * (endgame only after a middlegame; middlegame dropped unless strictly before
+ * the endgame). The port agrees on every point. It has not been run against
+ * Lichess's own output for a real game.
+ *
+ * WHICH PHASE A MOVE BELONGS TO is decided in `phaseOfMove` below, by the
+ * position the move ARRIVES at — the rule lila itself uses, both for the
+ * per-phase accuracy on its analysis page (`AccuracyPercent.phaseAccuracies`)
+ * and for the phase column of its Insight module (`Phase.of(division, ply)`
+ * with the ply after the move).
  */
 
 export type GamePhase = "opening" | "middlegame" | "endgame";
@@ -222,10 +230,16 @@ export function phaseOfPosition(division: GameDivision, position: number): GameP
   return "opening";
 }
 
-/** The phase a MOVE was played in: that of the position it was played from.
- *  `plyIndex` is 0-based, so move 0 is played from position 0. */
+/**
+ * The phase a MOVE belongs to: that of the position it ARRIVES at, the way
+ * lila assigns it (`AccuracyPercent.phaseAccuracies` and Insight's
+ * `Phase.of(division, ply)`). `plyIndex` is 0-based, so move 0 is played from
+ * position 0 and arrives at position 1; the first move into the middlegame is
+ * the move that creates its first position, and the opening holds the moves
+ * before it.
+ */
 export function phaseOfMove(division: GameDivision, plyIndex: number): GamePhase {
-  return phaseOfPosition(division, plyIndex);
+  return phaseOfPosition(division, plyIndex + 1);
 }
 
 export const GAME_PHASES: readonly GamePhase[] = ["opening", "middlegame", "endgame"];

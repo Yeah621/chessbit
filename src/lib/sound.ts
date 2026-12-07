@@ -4,6 +4,9 @@
  * instant even when the arrow keys are held down. Everything degrades to
  * silence: no AudioContext, a failed fetch or a blocked autoplay policy just
  * means no sound, never an error.
+ *
+ * Only the board makes sound. Pressing a button, tab or toggle is silent: the
+ * synthesised "tick" that used to play under every control was removed.
  */
 
 export type SoundKind = "move" | "capture";
@@ -58,30 +61,4 @@ export function playSound(kind: SoundKind): void {
   source.buffer = buffer;
   source.connect(ctx.destination);
   source.start();
-}
-
-/**
- * The faint tick under UI controls (the design's pressed-button feedback).
- * Synthesised rather than sampled; only audible once sound has been primed
- * by a first gesture, and silent when the person turned sound off.
- */
-export function playTick(): void {
-  const ctx = context;
-  if (!ctx) return;
-  try {
-    if (ctx.state === "suspended") void ctx.resume();
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(1500, t);
-    osc.frequency.exponentialRampToValueAtTime(820, t + 0.045);
-    gain.gain.setValueAtTime(0.05, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.07);
-  } catch {
-    // Sound is a nicety.
-  }
 }

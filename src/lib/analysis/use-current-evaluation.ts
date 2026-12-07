@@ -2,6 +2,7 @@
 
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
 import { useGameStore } from "@/lib/chess/game-store";
+import type { EngineLineInfo } from "@/lib/chess/variation";
 import { useVariationEvalStore } from "@/lib/chess/variation-eval-store";
 import type { AnalyzedMove, EngineEvaluation, EngineLine, MoveListEntry } from "@/types/chess";
 import { isAnalysisCurrent } from "./analyze-game";
@@ -49,6 +50,9 @@ export interface ViewedMove {
   /** True when `entry` is a move of a "what if" line (rather than of the game —
    *  which it still is at a line's branch point). */
   inVariation: boolean;
+  /** Set when `entry` is a move of a line the ENGINE suggested (opened from an
+   *  explanation): such moves are shown, never judged, so `analyzed` is null. */
+  engineLine: EngineLineInfo | null;
   /** Changes whenever the shown move (or its label) does — for keying a small entrance animation. */
   key: string;
 }
@@ -71,7 +75,8 @@ export function useViewedMove(): ViewedMove {
       entry: variation.moves[variation.cursor],
       analyzed,
       inVariation: true,
-      key: `v${variation.branchIndex}-${variation.cursor}-${variation.moves[variation.cursor]?.fen}-${analyzed?.classification ?? ""}`,
+      engineLine: variation.engine ?? null,
+      key: `v${variation.branchIndex}-${variation.engine?.id ?? ""}-${variation.cursor}-${variation.moves[variation.cursor]?.fen}-${analyzed?.classification ?? ""}`,
     };
   }
 
@@ -84,6 +89,7 @@ export function useViewedMove(): ViewedMove {
     entry,
     analyzed,
     inVariation: false,
+    engineLine: null,
     key: `m${currentMoveIndex}-${analyzed?.classification ?? ""}`,
   };
 }

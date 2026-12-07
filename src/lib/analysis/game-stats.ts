@@ -6,14 +6,20 @@
  * Pure functions over the stored analysis — no engine, no UI — so each number
  * can be checked in a test.
  *
- * ACPL follows Lichess's own definition (lila `Accuracy.diffsList` /
- * `AccuracyPercent`'s sibling): along the one White's-perspective evaluation
+ * ACPL follows Lichess's own definition (lila `AccuracyCP.diffsList`, checked
+ * against the current source): along the one White's-perspective evaluation
  * sequence of the game (start position, then the result of each move), a move's
  * centipawn loss is how much the mover's score fell, floored at 0, with every
  * score capped at ±1000 and a forced mate counted as exactly that cap. The
- * standard start position counts as +15cp, like in the accuracy score. The
- * average is shown rounded; Lichess may truncate instead, a difference of
- * under one centipawn.
+ * start position is worth the engine's own reading of it, like in the accuracy
+ * score (lila `initialScore`). Lichess rounds the average to a whole number
+ * (`Math.round`), and so does the UI.
+ *
+ * Per-phase accuracy is lila's own, `AccuracyPercent.phaseAccuracies` (see
+ * `phaseAccuracies` below). The per-phase ACPL, move counts and move ranges
+ * assign a move to a phase the same way — by the position it arrives at, as
+ * lila's Insight module does for its "ACPL by game phase" — so every number in
+ * a phase's section is about the same moves.
  */
 
 import type { AnalyzedMove } from "@/types/chess";
@@ -22,11 +28,10 @@ import { divideGame, phaseOfMove, GAME_PHASES, type GameDivision, type GamePhase
 import { povScoreOf } from "./lichess-judgement";
 import {
   CP_CEILING,
-  INITIAL_CP,
-  INITIAL_WHITE_WIN_PERCENT,
   combineAccuracies,
-  isStandardStartFen,
+  gameAccuracy,
   weightedMoveAccuracies,
+  type AccuracyMoveInput,
   type WeightedMoveAccuracy,
 } from "./win-percent";
 
@@ -45,8 +50,8 @@ function whiteCentipawns(move: AnalyzedMove, which: "evalBefore" | "evalAfter"):
 }
 
 /** The leading run of analysed moves (a scan in progress has holes after it). */
-function analysedPrefix(moves: ReadonlyArray<AnalyzedMove | undefined>): AnalyzedMove[] {
-  const prefix: AnalyzedMove[] = [];
+function analysedPrefix<T>(moves: ReadonlyArray<T | undefined>): T[] {
+  const prefix: T[] = [];
   for (const move of moves) {
     if (!move) break;
     prefix.push(move);
@@ -59,15 +64,14 @@ function analysedPrefix(moves: ReadonlyArray<AnalyzedMove | undefined>): Analyze
  * evaluation fell across the move, never below 0. `null` where the engine's
  * evaluation of either side of the move is missing.
  */
-export function centipawnLosses(startFen: string, moves: ReadonlyArray<AnalyzedMove | undefined>): Array<number | null> {
+export function centipawnLosses(moves: ReadonlyArray<AnalyzedMove | undefined>): Array<number | null> {
   const analysed = analysedPrefix(moves);
   const first = analysed[0];
   if (!first) return [];
 
-  // One evaluation per position: [start, after move 1, after move 2, ...].
-  const sequence: Array<number | null> = [
-    isStandardStartFen(startFen) ? INITIAL_CP : whiteCentipawns(first, "evalBefore"),
-  ];
+  // One evaluation per position: [start, after move 1, after move 2, ...]. The
+  // start is the engine's own reading of it, as in lila's `initialScore`.
+  const sequence: Array<number | null> = [whiteCentipawns(first, "evalBefore")];
   for (const move of analysed) sequence.push(whiteCentipawns(move, "evalAfter"));
 
   return analysed.map((move, i) => {
@@ -84,9 +88,10 @@ function mean(values: readonly number[]): number | null {
 }
 
 export interface PhaseStats {
-  /** Moves this player made in the phase. */
+  /** Moves this player made in the phase (a move belongs to the phase of the position it arrives at). */
   moves: number;
-  /** Accuracy over just those moves (same weights as the game accuracy); null with no moves. */
+  /** Lichess's accuracy for the phase (lila `phaseAccuracies`, see below). Null where Lichess shows none:
+   *  the game has no middlegame, no move arrived in the phase, or only one of the players moved in it. */
   accuracy: number | null;
   /** Average centipawn loss over those moves; null with no evaluated moves. */
   acpl: number | null;
@@ -120,7 +125,8 @@ export interface PhaseMoveRange {
 
 /**
  * Which moves of the game fall in each phase (null for a phase no move was
- * played in). A move belongs to the phase of the position it was played from.
+ * played in). A move belongs to the phase of the position it arrives at, as in
+ * lila (see phaseOfMove).
  */
 export function phaseMoveRanges(
   division: GameDivision,
@@ -137,6 +143,71 @@ export function phaseMoveRanges(
   return ranges;
 }
 
+/** Both players' accuracy in one phase, the way lila's `ByColor[AccuracyPercent]` holds it. */
+export interface PhaseAccuracy {
+  white: number;
+  black: number;
+}
+
+/** White's win% of the position a move was played from (`which: "before"`) or left behind (`"after"`). */
+function whiteWinPercentOf(move: AccuracyMoveInput, which: "before" | "after"): number {
+  const own = which === "before" ? move.winPercentBefore : move.winPercentAfter;
+  return move.color === "w" ? own : 100 - own;
+}
+
+/**
+ * Lichess's accuracy per game phase, ported from lila's
+ * `AccuracyPercent.phaseAccuracies` (lila master 2f7b7f5, 2026-12-03):
+ *
+ *  - Nothing at all unless the game has a middlegame (`div.middle.so`): a game
+ *    that never leaves the opening, or starts in an endgame, gets no phase
+ *    accuracy.
+ *  - A phase's slice is every position that is in the phase PLUS the position
+ *    just before it begins (`phaseOf(p) == phase || phaseOf(p + 1) == phase`),
+ *    i.e. the moves that arrive in the phase, together with the position the
+ *    first of them was played from. That first position is worth the
+ *    evaluation the previous phase ended on.
+ *  - The slice is then scored on its own with the whole-game algorithm
+ *    (`gameAccuracy`): its own window size (moves in the slice / 10, clamped
+ *    to 2..8), its own padded first windows and its own volatility weights.
+ *  - `gameAccuracy` has no answer unless BOTH players moved in the slice; such
+ *    a phase is left out for both players.
+ *
+ * Only the leading run of analysed moves is read (a scan in progress has holes
+ * after it), so a phase still being scanned is scored on what is there so far.
+ */
+export function phaseAccuracies(
+  division: GameDivision,
+  moves: ReadonlyArray<AccuracyMoveInput | undefined>
+): Record<GamePhase, PhaseAccuracy | null> {
+  const result: Record<GamePhase, PhaseAccuracy | null> = { opening: null, middlegame: null, endgame: null };
+  if (division.middle === null) return result;
+
+  const analysed = analysedPrefix(moves);
+  for (const phase of GAME_PHASES) {
+    // The moves arriving in the phase are one unbroken run, since phases only ever advance.
+    let first = -1;
+    let last = -1;
+    analysed.forEach((_, i) => {
+      if (phaseOfMove(division, i) !== phase) return;
+      if (first === -1) first = i;
+      last = i;
+    });
+    if (first === -1) continue;
+
+    const slice = analysed.slice(first, last + 1);
+    if (!slice.some((move) => move.color === "w") || !slice.some((move) => move.color === "b")) continue;
+
+    // Position `first` is also where the previous phase's last move left the game.
+    const previous = analysed[first - 1];
+    result[phase] = gameAccuracy(
+      slice,
+      previous ? { startWhiteWinPercent: whiteWinPercentOf(previous, "after") } : {}
+    );
+  }
+  return result;
+}
+
 /**
  * Everything the "Game insights" card shows. `positions` are the game's
  * positions in order — the starting FEN, then the FEN after each ply — so the
@@ -149,13 +220,12 @@ export function computeGameInsights(
 ): GameInsights {
   const division = divideGame([startFen, ...moveList.map((entry) => entry.fen)]);
   const analysed = analysedPrefix(moves);
-  const losses = centipawnLosses(startFen, analysed);
-  const weighted: WeightedMoveAccuracy[] = weightedMoveAccuracies(analysed, {
-    startWhiteWinPercent: isStandardStartFen(startFen) ? INITIAL_WHITE_WIN_PERCENT : undefined,
-  });
+  const losses = centipawnLosses(analysed);
+  const weighted: WeightedMoveAccuracy[] = weightedMoveAccuracies(analysed);
+  const phaseAccuracy = phaseAccuracies(division, analysed);
 
   function sideInsights(color: "w" | "b"): SideInsights {
-    const phaseItems: Record<GamePhase, WeightedMoveAccuracy[]> = { opening: [], middlegame: [], endgame: [] };
+    const phaseMoves: Record<GamePhase, number> = { opening: 0, middlegame: 0, endgame: 0 };
     const phaseLosses: Record<GamePhase, number[]> = { opening: [], middlegame: [], endgame: [] };
     const phaseWinLost: Record<GamePhase, number[]> = { opening: [], middlegame: [], endgame: [] };
     const ownItems: WeightedMoveAccuracy[] = [];
@@ -164,12 +234,10 @@ export function computeGameInsights(
     analysed.forEach((move, i) => {
       if (move.color !== color) return;
       const phase = phaseOfMove(division, i);
+      phaseMoves[phase] += 1;
       phaseWinLost[phase].push(move.winPercentLost);
       const item = weighted[i];
-      if (item) {
-        ownItems.push(item);
-        phaseItems[phase].push(item);
-      }
+      if (item) ownItems.push(item);
       const loss = losses[i];
       if (loss !== null && loss !== undefined) {
         ownLosses.push(loss);
@@ -179,10 +247,10 @@ export function computeGameInsights(
 
     const phases = {} as Record<GamePhase, PhaseStats>;
     for (const phase of GAME_PHASES) {
-      const items = phaseItems[phase];
+      const accuracy = phaseAccuracy[phase];
       phases[phase] = {
-        moves: items.length,
-        accuracy: items.length > 0 ? combineAccuracies(items) : null,
+        moves: phaseMoves[phase],
+        accuracy: accuracy ? (color === "w" ? accuracy.white : accuracy.black) : null,
         acpl: mean(phaseLosses[phase]),
         meanWinPercentLost: mean(phaseWinLost[phase]),
       };

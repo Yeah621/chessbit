@@ -35,13 +35,13 @@ export interface ClassifyMoveResult {
   classification: MoveClassification;
   winPercentBefore: number;
   winPercentAfter: number;
-  /** Win% points this move gave up, as used for the labels. For the engine's
-   *  own top move, search noise below the inaccuracy line is forgiven (see
-   *  ENGINE_TOP_MOVE_NOISE_ALLOWANCE), so this can be 0 where the raw
-   *  before-minus-after difference is a few points. */
+  /** Win% points this move gave up, as used for the labels: the raw
+   *  before-minus-after drop, except for the engine's own top move, which
+   *  Lichess never flags and which therefore counts as 0 here (see
+   *  classifyMove). */
   winPercentLost: number;
   /** Per-move accuracy from the RAW before-minus-after difference, i.e.
-   *  exactly what Lichess would compute — no forgiveness applied. */
+   *  exactly what Lichess would compute — the top-move rule does not touch it. */
   moveAccuracy: number;
   isBestMove: boolean;
   bestMoveSan: string | null;
@@ -63,7 +63,8 @@ const DEFAULT_DEPS: ClassifyDeps = { isBookMove };
 //
 //  1. Lichess's verdict (lichess-judgement.ts): Inaccuracy / Mistake / Blunder
 //     by Lichess's own thresholds and mate rules. Whatever Lichess would flag,
-//     this app flags the same way.
+//     this app flags the same way — and the engine's own first choice, which
+//     Lichess never flags, is never flagged here either.
 //  2. Chess.com's vocabulary on top, for moves Lichess would NOT flag:
 //     Book, Brilliant, Great, and Best / Excellent / Good — plus Miss, which
 //     re-labels a flagged move when the opponent had just erred.
@@ -234,36 +235,6 @@ function checkBrilliant(args: {
 }
 
 /**
- * A move the engine itself picked (the played move IS the first move of
- * its own principal variation for the position before it) can't have been
- * a real loss — by definition the engine believes nothing is better. Any
- * measured drop is just two separate depth-limited searches (the parent
- * position's best line vs. the child position's own search, one ply
- * deeper) disagreeing slightly — and at browser-engine depths that
- * disagreement is routine noise, enough on its own to score a player who
- * only ever plays the engine's top move well under 100% and to label an
- * engine-recommended move "Excellent"/"Good" when the label for "Best"
- * literally reads "the engine's top choice".
- *
- * So up to this many win-percent points of drop are treated as search
- * noise *for that engine-top move only*. Anything larger is left exactly as
- * measured — those are the discrepancies worth a deeper re-check (see
- * isCriticalPly in analyze-game.ts), not noise. The line is deliberately
- * the same 5-point boundary that separates "Good" from "Inaccuracy" in
- * baseTierFromLoss, so this can never launder a real inaccuracy into a
- * "Best" — it only stops noise below the inaccuracy line from demoting a
- * move the engine itself recommended.
- *
- * This is the one place the LABELS depart from a pure "before-eval minus
- * after-eval" reading (which is otherwise exactly Lichess's method); it
- * exists to compensate for shallow search, not to flatter anyone. It applies
- * strictly below the line, because Lichess flags an Inaccuracy from exactly 5
- * points. It does NOT touch the accuracy score: moveAccuracy and the game
- * accuracy are built from the raw difference, as Lichess builds them.
- */
-const ENGINE_TOP_MOVE_NOISE_ALLOWANCE = JUDGEMENT_WIN_PERCENT.inaccuracy;
-
-/**
  * Where a move lands by the win% it gave up. From the inaccuracy line up this
  * is Lichess's own scale (5 / 10 / 15 points, see lichess-judgement.ts); below
  * it the Chess.com vocabulary takes over — Best, Excellent (up to Chess.com's
@@ -320,10 +291,20 @@ export function classifyMove(input: ClassifyMoveInput, deps: ClassifyDeps = DEFA
   const winPercentAfter = winPercentFor(moverColor, whiteWinAfter);
   const isBestMove = best?.bestMoveUci != null && best.bestMoveUci === playedUci;
   const rawWinPercentLost = Math.max(0, winPercentBefore - winPercentAfter);
-  const winPercentLost =
-    isBestMove && rawWinPercentLost < ENGINE_TOP_MOVE_NOISE_ALLOWANCE ? 0 : rawWinPercentLost;
-  // Accuracy is Lichess's own: the raw before-minus-after difference, with no
-  // forgiveness for search noise (see ENGINE_TOP_MOVE_NOISE_ALLOWANCE).
+  // The engine's own first choice is never flagged — Lichess's rule, not ours.
+  // In lila a move only gets a `variation` (the line it should have played
+  // instead) when the engine's best move for the position before it differs
+  // from the move played (`AnalysisBuilder.makeInfos`), and
+  // `Analysis.infoAdvices` only asks for an Inaccuracy / Mistake / Blunder
+  // when `info.hasVariation`. So the top move shows no mark at all on
+  // lichess.org, whatever the evaluations around it say. That is also the
+  // sane reading for a depth-limited browser engine: the "before" line and the
+  // "after" evaluation are two separate searches, so a measured drop on the
+  // move the engine itself recommended is a disagreement between searches, not
+  // a real loss. Only the LABEL follows this: the accuracy below is built from
+  // the raw difference, as Lichess builds it, and a large raw drop on a top
+  // move still gets re-searched deeper (isCriticalPly in analyze-game.ts).
+  const winPercentLost = isBestMove ? 0 : rawWinPercentLost;
   const moveAccuracy = moveAccuracyFromLoss(rawWinPercentLost);
 
   const bestMoveSan =
@@ -331,8 +312,11 @@ export function classifyMove(input: ClassifyMoveInput, deps: ClassifyDeps = DEFA
 
   // Lichess's verdict first: it also knows about a lost or created forced mate,
   // which the win% alone cannot see. The loss bands cover what it doesn't flag.
+  // Never for the engine's own first choice (see above).
   const judgement =
-    best && resultLine ? lichessJudgement(povScoreOf(best, moverColor), povScoreOf(resultLine, moverColor)) : null;
+    !isBestMove && best && resultLine
+      ? lichessJudgement(povScoreOf(best, moverColor), povScoreOf(resultLine, moverColor))
+      : null;
   const baseTier: MoveClassification = judgement ?? baseTierFromLoss(winPercentLost);
   // Brilliant / Great / Best / Excellent / Good are for moves Lichess would not flag.
   const unflagged = baseTier === "best" || baseTier === "excellent" || baseTier === "good";

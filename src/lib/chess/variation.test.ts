@@ -14,8 +14,10 @@ import {
   playInVariation,
   routeMove,
   setVariationCursor,
+  startEngineLine,
   startVariation,
   takeBackInVariation,
+  variationExitPly,
   variationFen,
   variationFenBefore,
   variationPositions,
@@ -139,4 +141,68 @@ test("take back removes the move under the cursor and everything after it", () =
 test("take back at the branch point does nothing to the line", () => {
   const v = setVariationCursor(startVariation(0, "fen-e4", D5), -1);
   assert.equal(takeBackInVariation(v), null);
+});
+
+// ---------------------------------------------------------------------------
+// Lines the engine suggested (opened from the explanation of a move)
+// ---------------------------------------------------------------------------
+
+const ENGINE_LINE = {
+  branchIndex: 1,
+  baseFen: "fen-e5",
+  moves: [NF3, move("Nc6", "fen-nc6", "b", 2), move("Bb5", "fen-bb5", "w", 3)],
+  id: "accepted",
+  title: "Jika lawan memakannya",
+  returnTo: 2,
+};
+
+test("an engine line opens at its branch point and says where it came from", () => {
+  const v = startEngineLine(ENGINE_LINE)!;
+  assert.equal(v.cursor, -1, "at the branch point, before its first move");
+  assert.equal(variationFen(v), "fen-e5");
+  assert.deepEqual(v.moves.map((m) => m.san), ["Nf3", "Nc6", "Bb5"]);
+  assert.deepEqual(v.engine, { id: "accepted", title: "Jika lawan memakannya", returnTo: 2 });
+  assert.equal(variationExitPly(v), 2, "closing it returns to the move it explains, not the branch ply");
+  assert.deepEqual(variationPositions(v), ["fen-e5", "fen-nf3", "fen-nc6", "fen-bb5"]);
+});
+
+test("an engine line with no moves is no line", () => {
+  assert.equal(startEngineLine({ ...ENGINE_LINE, moves: [] }), null);
+});
+
+test("an engine line is copied, so the explanation's own moves are never changed by playing", () => {
+  const v = startEngineLine(ENGINE_LINE)!;
+  assert.notEqual(v.moves, ENGINE_LINE.moves);
+  playInVariation(setVariationCursor(v, 0), D5);
+  assert.equal(ENGINE_LINE.moves.length, 3);
+});
+
+test("a line the person played returns to the ply it branched from", () => {
+  assert.equal(variationExitPly(startVariation(0, "fen-e4", D5)), 0);
+  assert.equal(variationExitPly(startVariation(-1, "fen-start", D4)), -1);
+});
+
+test("playing the engine line's own next move keeps it the engine's line", () => {
+  let v = startEngineLine(ENGINE_LINE)!;
+  v = playInVariation(v, ENGINE_LINE.moves[0]!);
+  assert.equal(v.cursor, 0);
+  assert.ok(v.engine, "still the engine's line");
+  assert.equal(v.moves.length, 3, "nothing rewritten");
+});
+
+test("playing a move of one's own turns the engine line into the person's line", () => {
+  let v = startEngineLine(ENGINE_LINE)!;
+  v = setVariationCursor(v, 0);
+  v = playInVariation(v, move("d6", "fen-d6", "b", 2));
+  assert.equal(v.engine, undefined, "no longer the engine's");
+  assert.deepEqual(v.moves.map((m) => m.san), ["Nf3", "d6"]);
+  assert.equal(variationExitPly(v), v.branchIndex, "so closing it goes back to where it branched");
+});
+
+test("taking back inside an engine line leaves what is left of it the engine's", () => {
+  let v = startEngineLine(ENGINE_LINE)!;
+  v = setVariationCursor(v, 2);
+  v = takeBackInVariation(v)!;
+  assert.deepEqual(v.moves.map((m) => m.san), ["Nf3", "Nc6"]);
+  assert.equal(v.engine?.id, "accepted");
 });

@@ -2,20 +2,14 @@
 
 import { useEffect } from "react";
 
-import { useBoardUiStore } from "@/lib/chess/board-ui-store";
-import { playTick } from "@/lib/sound";
-
 /** Controls that ripple when pressed. */
 const RIPPLE = ".icon-btn, .primary-btn, .controls button, .fab button, .pill-btn, .chip-toggle";
-/** Controls that also tick (when sound is on). */
-const TICK =
-  ".icon-btn, .primary-btn, .pill-btn, .chip-toggle, .segmented button, .tabs button, .toggle-row, .swatches button, .piece-grid button, .controls [data-k='flip'], .controls .play, .fab .fp";
 
 /**
  * The design's pressed-button feedback, for every control at once from one
- * capturing listener: a soft ripple from the press point and a faint tick.
- * The ripple is skipped under prefers-reduced-motion; the tick follows the
- * sound setting.
+ * capturing listener: a soft ripple from the press point. It is purely visual:
+ * pressing a control makes no sound (the little "tick" that used to play was
+ * removed), and the ripple is skipped under prefers-reduced-motion.
  */
 export function useUiFeedback() {
   useEffect(() => {
@@ -24,8 +18,6 @@ export function useUiFeedback() {
     function onPointerDown(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Element)) return;
-
-      if (target.closest(TICK) && useBoardUiStore.getState().soundOn) playTick();
 
       const button = target.closest<HTMLElement>(RIPPLE);
       if (!button || reduceMotion.matches || (button as HTMLButtonElement).disabled) return;

@@ -23,10 +23,48 @@ export interface Variation {
   moves: MoveListEntry[];
   /** -1 = looking at the branch point itself; otherwise an index into `moves`. */
   cursor: number;
+  /**
+   * Set while the line is one the ENGINE suggested (opened from the explanation
+   * of a Brilliant or Great move) rather than moves the person played. Such a
+   * line is shown as the engine's, its moves are not given verdicts of their
+   * own, and it stops being "the engine's" the moment the person plays a move
+   * that is not the next one of it.
+   */
+  engine?: EngineLineInfo;
+}
+
+/** What marks a line as the engine's. */
+export interface EngineLineInfo {
+  /** Which line of the explanation this is, so the explanation can mark the one on show. */
+  id: string;
+  /** What the line shows, e.g. "Jika lawan memakannya". */
+  title: string;
+  /** The ply of the game that "back to the game" returns to: the move the line explains. */
+  returnTo: number;
 }
 
 export function startVariation(branchIndex: number, baseFen: string, first: MoveListEntry): Variation {
   return { branchIndex, baseFen, moves: [first], cursor: 0 };
+}
+
+/** A line of engine moves to put on the board: what an explanation of a move offers (see explain-move.ts). */
+export interface EngineLineRequest extends EngineLineInfo {
+  /** Ply of the game the line branches from (-1 = the start position) and the position there. */
+  branchIndex: number;
+  baseFen: string;
+  moves: readonly MoveListEntry[];
+}
+
+/** A line the engine suggested, ready at its branch point to be stepped through; null when it has no moves. */
+export function startEngineLine(line: EngineLineRequest): Variation | null {
+  if (line.moves.length === 0) return null;
+  const { branchIndex, baseFen, id, title, returnTo } = line;
+  return { branchIndex, baseFen, moves: [...line.moves], cursor: -1, engine: { id, title, returnTo } };
+}
+
+/** The ply of the game the person lands on when the line is closed. */
+export function variationExitPly(variation: Variation): number {
+  return variation.engine?.returnTo ?? variation.branchIndex;
 }
 
 /** The position on the board for the variation's current cursor. */
@@ -48,13 +86,15 @@ export function variationFenBefore(variation: Variation, index: number): string 
  * Plays `entry` in the variation at its cursor. When the line already goes on
  * with the very same move, the cursor just steps onto it (so retracing a line
  * you already played does not rewrite it); otherwise anything after the cursor
- * is replaced.
+ * is replaced — and a line that was the engine's becomes the person's own.
  */
 export function playInVariation(variation: Variation, entry: MoveListEntry): Variation {
   const next = variation.moves[variation.cursor + 1];
   if (next && next.fen === entry.fen) return { ...variation, cursor: variation.cursor + 1 };
   const moves = [...variation.moves.slice(0, variation.cursor + 1), entry];
-  return { ...variation, moves, cursor: moves.length - 1 };
+  const own: Variation = { ...variation, moves, cursor: moves.length - 1 };
+  delete own.engine;
+  return own;
 }
 
 export function setVariationCursor(variation: Variation, cursor: number): Variation {

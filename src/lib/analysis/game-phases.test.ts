@@ -8,7 +8,8 @@
  *  - a differential run against an independent Python re-implementation on
  *    random "played" positions, which catches porting slips (indexing, which
  *    colour is which, strict versus non-strict comparisons). It cannot catch a
- *    wrong table — the table's provenance is stated in game-phases.ts.
+ *    wrong table — which is why the table was also compared arm by arm with
+ *    scalachess's current source (see game-phases.ts).
  *
  * The differential data at the bottom is generated (see the marker); edit the
  * template and regenerate rather than touching it by hand.
@@ -149,15 +150,17 @@ test("divideGame: first matching position, endgame only after a middlegame, midd
   assert.deepEqual(divideGame([]), { middle: null, end: null, positions: 0 });
 });
 
-test("phaseOfPosition / phaseOfMove: a move belongs to the phase of the position it was played from", () => {
+test("phaseOfPosition / phaseOfMove: a move belongs to the phase of the position it ARRIVES at (lila's rule)", () => {
   const full = { middle: 5, end: 12, positions: 30 };
   assert.deepEqual(
     [0, 4, 5, 11, 12, 29].map((p) => phaseOfPosition(full, p)),
     ["opening", "opening", "middlegame", "middlegame", "endgame", "endgame"]
   );
+  // Move i goes from position i to position i + 1: moves 0-3 arrive at positions 1-4 (opening), move 4
+  // arrives at position 5, the first middlegame position, and move 11 at position 12, the first endgame one.
   assert.deepEqual(
-    [0, 4, 5, 11, 12].map((p) => phaseOfMove(full, p)),
-    ["opening", "opening", "middlegame", "middlegame", "endgame"]
+    [0, 3, 4, 10, 11, 28].map((i) => phaseOfMove(full, i)),
+    ["opening", "opening", "middlegame", "middlegame", "endgame", "endgame"]
   );
   const noMiddle = { middle: null, end: 7, positions: 20 };
   assert.deepEqual([0, 6, 7, 19].map((p) => phaseOfPosition(noMiddle, p)), ["opening", "opening", "endgame", "endgame"]);

@@ -33,6 +33,20 @@ function PhaseSection({
 
   const acpl = (value: number | null | undefined) => (value === null || value === undefined ? undefined : `ACPL ${Math.round(value)}`);
 
+  // Lichess gives no accuracy for a phase when the game has no middlegame or when only one player moved in it.
+  // Say why, rather than leaving two bare dashes (a review that has not reached the phase yet looks the same).
+  const moveCount = useGameStore((s) => s.moveList.length);
+  const analysedCount = insights ? insights.white.moves + insights.black.moves : 0;
+  const noAccuracy =
+    insights !== null && insights.white.phases[phase].accuracy === null && insights.black.phases[phase].accuracy === null;
+  const noAccuracyNote = !noAccuracy
+    ? null
+    : division.middle === null
+      ? "Partai ini tidak punya middlegame, jadi Lichess juga tidak menghitung akurasi per fase."
+      : analysedCount < moveCount
+        ? "Analisis belum mencakup seluruh partai, jadi akurasi fase ini belum bisa dihitung."
+        : "Akurasi fase ini hanya dihitung bila kedua pemain melangkah di dalamnya (aturan Lichess).";
+
   return (
     <section>
       <div className={`phase-section${first ? " first" : ""}`}>
@@ -55,6 +69,7 @@ function PhaseSection({
             white={{ name: playerName(headers, "w"), accuracy: insights.white.phases[phase].accuracy, caption: acpl(insights.white.phases[phase].acpl) }}
             black={{ name: playerName(headers, "b"), accuracy: insights.black.phases[phase].accuracy, caption: acpl(insights.black.phases[phase].acpl) }}
           />
+          {noAccuracyNote && <p className="empty-note">{noAccuracyNote}</p>}
           <KeyMoments plyFilter={inPhase} emptyText="Tidak ada momen yang menonjol di fase ini." />
         </>
       ) : (
@@ -67,8 +82,9 @@ function PhaseSection({
 /**
  * The Phases tab: the game split into opening, middlegame and endgame (see
  * game-phases.ts), and for each the accuracy of both sides over just those
- * moves, their average centipawn loss, and the key moments that happened in
- * it. The opening also names the theory when the PGN says which one it was.
+ * moves (Lichess's own per-phase accuracy, see `phaseAccuracies`), their
+ * average centipawn loss, and the key moments that happened in it. The opening
+ * also names the theory when the PGN says which one it was.
  */
 export function PhasesTab() {
   const gameId = useGameStore((s) => s.gameId);

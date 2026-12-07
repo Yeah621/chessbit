@@ -22,7 +22,7 @@ import {
   queenSortieScript,
   reply,
 } from "@/lib/analysis/queen-sortie-fixture";
-import { accuracyForGame } from "@/lib/analysis/win-percent";
+import { gameAccuracy } from "@/lib/analysis/win-percent";
 import { IDLE_DEEP_SEARCH, useAnalysisStore } from "@/lib/chess/analysis-store";
 import { fakeEngine, installFakeStockfish } from "@/lib/engine/fake-stockfish";
 import type { AnalyzedMove } from "@/types/chess";
@@ -96,7 +96,7 @@ test("store: a Deep Search re-judges the move after every stage and the accuracy
   // The depth the verdict rests on is updated together with the verdict, not only when the search is over.
   assert.deepEqual(stages.map((s) => s.completedDepth), [20, 24, 28]);
   // The accuracy is recomputed from each stage's own moves, not left over from the review.
-  for (const stage of stages) assert.deepEqual(stage.accuracy, accuracyForGame(START, stage.moves));
+  for (const stage of stages) assert.deepEqual(stage.accuracy, gameAccuracy(stage.moves));
   const whiteAccuracy = stages.map((s) => s.accuracy.white);
   assert.ok(whiteAccuracy[0] !== undefined && whiteAccuracy[0] < before.accuracy.white, "a Mistake costs White accuracy");
   assert.ok(

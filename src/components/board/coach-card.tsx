@@ -74,6 +74,13 @@ export function CoachCard() {
               )}
             </div>
           </>
+        ) : entry && label && viewed.engineLine ? (
+          // A move of a line the engine suggested: shown, never graded.
+          <div className="coach-body">
+            <small className="text-[11px] font-bold text-[var(--mu)]">Garis mesin</small>
+            <b>{label}</b>
+            <p>{viewed.engineLine.title}</p>
+          </div>
         ) : entry && label ? (
           <div className="coach-body">
             {viewed.inVariation && <small className="text-[11px] font-bold text-[var(--mu)]">Jalur alternatif</small>}

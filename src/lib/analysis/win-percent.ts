@@ -3,20 +3,31 @@
  * numbers Lichess computes, so a game scored here lines up with the same game
  * on lichess.org (given the same engine evaluations).
  *
- * Everything below was read from Lichess's open-source code:
- *  - scalachess `eval.scala`: centipawns are capped at ±1000 (`Cp.CEILING`)
- *    before they become win chances; a mate counts as exactly that ceiling,
- *    with the mate's sign, no matter how far away the mate is
- *    (`WinPercent.fromMate`); and the standard starting position is worth
- *    +15cp (`Cp.initial`).
- *  - lila `AccuracyPercent.scala`: the per-move accuracy formula
- *    (`fromWinPercents`) and the game-level aggregation (`gameAccuracy`).
+ * Re-read line by line against the CURRENT Lichess source (lila master at
+ * commit 2f7b7f5, 2026-12-03, together with scalachess and scalalib):
+ *  - scalachess `core/src/main/scala/eval.scala`: centipawns are capped at
+ *    ±1000 (`Cp.CEILING`) before they become win% (`WinPercent.fromCentiPawns`);
+ *    a mate counts as exactly that ceiling, with the mate's sign, however far
+ *    away it is (`WinPercent.fromMate`). The curve itself,
+ *    `WinPercent.winningChances`, has NO ceiling: only win% and accuracy cap
+ *    the score, while Inaccuracy / Mistake / Blunder read the raw centipawns
+ *    (see rawWinningChances below and lichess-judgement.ts).
+ *  - lila `modules/analyse/src/main/AccuracyPercent.scala`: the per-move
+ *    accuracy formula (`fromWinPercents`) and the game-level aggregation
+ *    (`gameAccuracy`).
+ *  - scalalib `Maths.scala`: `harmonicMean` floors every value at 1, and
+ *    `standardDeviation` is the population one (divides by n).
+ *  - lila `Analysis.infosWithInitial`: the first position is worth the
+ *    engine's own reading of it (`initialScore`). The old fixed +15cp
+ *    (`evals.legacyInitial`) is only a fallback for an analysis stored
+ *    without one.
  *
  * Two things this app does NOT take from Lichess: its Stockfish (Lichess's
- * servers search about two million nodes per position; the browser engine
- * searches to a depth), and Chess.com's accuracy formula, which is private.
- * So the maths is the same as Lichess's, while the evaluations feeding it are
- * the browser engine's — expect close numbers, not identical ones.
+ * servers search 1,000,000 nodes per position with NNUE and prefer evaluations
+ * already in its cloud cache; the browser engine searches to a depth), and
+ * Chess.com's accuracy formula, which is private. So the maths is the same as
+ * Lichess's, while the evaluations feeding it are the browser engine's —
+ * expect close numbers, not identical ones.
  */
 
 import type { EngineLine } from "@/types/chess";
@@ -25,8 +36,11 @@ import type { EngineLine } from "@/types/chess";
  *  turned into win chances. */
 export const CP_CEILING = 1000;
 
-/** scalachess `Cp.initial`: the evaluation Lichess assumes for the standard
- *  starting position, instead of asking the engine about it. */
+/** lila `evals.legacyInitial`: the +15cp Lichess falls back to for an analysis
+ *  stored WITHOUT an evaluation of the starting position (old analyses). A
+ *  review made today carries the engine's own reading of the start
+ *  (`Analysis.initialScore`) and so does this app, so nothing here uses this
+ *  for scoring: it only exists to reproduce such an old analysis. */
 export const INITIAL_CP = 15;
 
 /** lila's logistic steepness (`WinPercent.MULTIPLIER`). */
@@ -37,14 +51,23 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * Winning chances in [-1, +1] for the side a centipawn score is expressed for
- * (lila `WinPercent.winningChances`, applied to a cp already capped at the
- * ceiling). Lichess judges Inaccuracy / Mistake / Blunder on this scale (see
- * lichess-judgement.ts); win% is simply `50 + 50 * winningChances`.
+ * lila `WinPercent.winningChances`, exactly as written: the logistic curve on
+ * a centipawn score, in [-1, +1], with NO ceiling. Lichess judges Inaccuracy /
+ * Mistake / Blunder on this, fed with the engine's raw centipawns (see
+ * lichess-judgement.ts), so a +30 pawn lead and a +8 pawn lead are still told
+ * apart.
+ */
+export function rawWinningChances(cp: number): number {
+  return clamp(2 / (1 + Math.exp(WIN_CHANCES_MULTIPLIER * cp)) - 1, -1, 1);
+}
+
+/**
+ * Winning chances in [-1, +1] as win% and accuracy see them: lila's
+ * `WinPercent.fromCentiPawns` caps the score at ±1000cp (`cp.ceiled`) before
+ * applying the curve, and win% is simply `50 + 50 * winningChances`.
  */
 export function winningChances(cp: number): number {
-  const capped = clamp(cp, -CP_CEILING, CP_CEILING);
-  return clamp(2 / (1 + Math.exp(WIN_CHANCES_MULTIPLIER * capped)) - 1, -1, 1);
+  return rawWinningChances(clamp(cp, -CP_CEILING, CP_CEILING));
 }
 
 /**
@@ -66,7 +89,7 @@ export function winPercent(cp: number | null, mate: number | null): number {
   return 50 + 50 * winningChances(effectiveCp);
 }
 
-/** White's win% for the standard starting position under Lichess's assumed +15cp. */
+/** White's win% for a +15cp start: Lichess's legacy fallback (`evals.legacyInitial`), kept to reproduce old analyses. */
 export const INITIAL_WHITE_WIN_PERCENT = winPercent(INITIAL_CP, null);
 
 const STANDARD_START_PLACEMENT = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
@@ -153,19 +176,13 @@ export function powerMean(values: number[], p: number): number {
 /**
  * The value every move accuracy is floored at inside the harmonic mean.
  *
- * Provenance, so it can be re-checked: lila's `AccuracyPercent.gameAccuracy`
- * takes `Maths.harmonicMean` from the separate `scalalib` library, and that
- * file could not be opened while building this (searches and fetches for it
- * all failed). Two third-party ports of Lichess's accuracy report that it
- * floors each value at 1 before taking reciprocals: FrankieBiz/ChessBot#8
- * quotes the Scala line `a.size / a.foldLeft(0d)((acc, v) => acc + 1 /
- * Math.max(1, v))` as scalalib's, and Infinite-Chess/infinitechess.org#1177
- * says the same in its description. Both are secondhand (neither links the
- * file), so treat the floor as probable, not proven. This does the same. It only matters for a
- * move that gave up almost the whole game (accuracy below 1, i.e. a win%
- * drop of roughly 80+): without the floor that single move would force the
- * player's whole-game score to exactly 0 in the harmonic half. Set this to 0
- * to get the plain mathematical harmonic mean back.
+ * Verified in scalalib's `Maths.harmonicMean`, which lila's
+ * `AccuracyPercent.gameAccuracy` calls:
+ * `a.size / a.foldLeft(0d) { (acc, v) => acc + 1 / Math.max(1, v) }`.
+ * It only matters for a move that gave up almost the whole game (accuracy
+ * below 1, i.e. a win% drop of roughly 80+): without the floor that single
+ * move would force the player's whole-game score to exactly 0 in the harmonic
+ * half. Set this to 0 to get the plain mathematical harmonic mean back.
  */
 export const HARMONIC_FLOOR = 1;
 
@@ -187,9 +204,8 @@ export function harmonicMean(values: readonly number[], floor: number = HARMONIC
 }
 
 /**
- * Population standard deviation (divides by n). The lila source for this
- * helper was not re-read, so n versus n-1 is unconfirmed; if Lichess uses n-1
- * the game accuracy moves by about 0.1 point on average (see the README).
+ * Population standard deviation (divides by n), as scalalib's
+ * `Maths.standardDeviation` ("using population variance"): verified.
  */
 function standardDeviation(values: number[]): number {
   if (values.length === 0) return 0;
@@ -212,17 +228,19 @@ export interface AccuracyMoveInput {
 }
 
 export interface GameAccuracyOptions {
-  /** White's win% for the position the game started from. Lichess uses a
-   *  fixed +15cp for the standard starting position (`Cp.initial`) rather
-   *  than what the engine says about it, so pass INITIAL_WHITE_WIN_PERCENT for
-   *  such games (see accuracyForGame). Left out, the first move's own "before"
-   *  evaluation is used. */
+  /** White's win% for the position the game started from. Left out (the normal
+   *  case) the first move's own "before" evaluation is used: the engine's
+   *  reading of the start position, which is what lila's `initialScore` holds.
+   *  Pass INITIAL_WHITE_WIN_PERCENT only to reproduce an old Lichess analysis
+   *  that was stored without one (`evals.legacyInitial`). */
   startWhiteWinPercent?: number;
 }
 
 /** One move's accuracy together with the volatility weight of the window it
  *  falls in — everything `combineAccuracies` needs, so a game can be summed up
- *  as a whole or in parts (per player, per phase). */
+ *  per player. (A game phase is NOT summed up by picking its moves out of the
+ *  whole game's list: Lichess scores each phase's slice on its own windows,
+ *  see `phaseAccuracies` in game-stats.ts.) */
 export interface WeightedMoveAccuracy {
   color: "w" | "b";
   accuracy: number;
@@ -293,7 +311,8 @@ export function weightedMoveAccuracies(
  * A player's score from their moves' accuracies: the average of (a) the
  * volatility-weighted mean and (b) the harmonic mean with Lichess's floor of 1
  * (see `harmonicMean`; one bad move drags it down hard — the way real accuracy
- * scores behave). 100 when there are no moves. Used for a whole game and, over just a phase's moves, for a phase.
+ * scores behave). 100 when there are no moves. Used for one player's moves of a whole game, or of a phase's slice
+ * (`gameAccuracy` called on that slice).
  */
 export function combineAccuracies(items: ReadonlyArray<{ accuracy: number; weight: number }>): number {
   if (items.length === 0) return 100;
@@ -322,18 +341,4 @@ export function gameAccuracy(
     white: combineAccuracies(items.filter((item) => item.color === "w")),
     black: combineAccuracies(items.filter((item) => item.color === "b")),
   };
-}
-
-/**
- * gameAccuracy for a game that started from `startFen`: the standard starting
- * position gets Lichess's fixed +15cp, any other start uses the engine's own
- * evaluation of it.
- */
-export function accuracyForGame(
-  startFen: string,
-  moves: readonly AccuracyMoveInput[]
-): { white: number; black: number } {
-  return gameAccuracy(moves, {
-    startWhiteWinPercent: isStandardStartFen(startFen) ? INITIAL_WHITE_WIN_PERCENT : undefined,
-  });
 }

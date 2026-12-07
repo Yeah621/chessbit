@@ -240,15 +240,19 @@ test("quick pass searches every position at quickDepth; only the critical ply is
   assert.equal(result.moves[2]?.classification, "blunder");
   assert.equal(result.depth, 11);
 
-  // Whole-game accuracy is Lichess's, and the ordinary starting position counts as +15cp in it —
-  // not as the 30cp this scripted engine reports for it.
+  // Whole-game accuracy is Lichess's, and the start position is worth what the engine said about it —
+  // the 30cp this scripted engine reports — not Lichess's legacy fixed +15cp.
   const inputs = result.moves.map((m) => ({
     color: m.color,
     winPercentBefore: m.winPercentBefore,
     winPercentAfter: m.winPercentAfter,
   }));
-  assert.deepEqual(result.accuracy, gameAccuracy(inputs, { startWhiteWinPercent: INITIAL_WHITE_WIN_PERCENT }));
-  assert.notEqual(result.accuracy.white, gameAccuracy(inputs).white, "the +15cp start must actually matter here");
+  assert.deepEqual(result.accuracy, gameAccuracy(inputs));
+  assert.notEqual(
+    result.accuracy.white,
+    gameAccuracy(inputs, { startWhiteWinPercent: INITIAL_WHITE_WIN_PERCENT }).white,
+    "the engine's own start reading must actually matter here"
+  );
 
   // Progress: the deepen pass is announced up front (0 of 1), then completes.
   const deepen = progress.filter(([, , phase]) => phase === "deepen");

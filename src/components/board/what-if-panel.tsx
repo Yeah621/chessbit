@@ -1,7 +1,7 @@
 "use client";
 
 import type { Square } from "chess.js";
-import { GitBranch, Loader2, Undo2 } from "lucide-react";
+import { Cpu, GitBranch, Loader2, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CLASSIFICATION_STYLES, ERROR_CLASSIFICATIONS } from "@/lib/analysis/classification-style";
@@ -9,6 +9,7 @@ import { bestLineOf, useCurrentPositionEvaluation } from "@/lib/analysis/use-cur
 import { useVariationAnalysis } from "@/lib/analysis/use-variation";
 import { WHATIF_DEPTH } from "@/lib/analysis/variation-analysis";
 import { useGameStore } from "@/lib/chess/game-store";
+import { stopPlayback } from "@/lib/chess/playback";
 import { useVariationEvalStore } from "@/lib/chess/variation-eval-store";
 import type { Variation } from "@/lib/chess/variation";
 import { formatLineEval } from "@/lib/engine/format-eval";
@@ -38,10 +39,13 @@ const moveLabel = (entry: Pick<MoveListEntry, "moveNumber" | "color" | "san">) =
 function LineMoves({
   variation,
   analyzed,
+  judged,
   onSelect,
 }: {
   variation: Variation;
   analyzed: Array<AnalyzedMove | null>;
+  /** False for a line the engine suggested: its moves are read, not graded, so they carry no mark. */
+  judged: boolean;
   onSelect: (cursor: number) => void;
 }) {
   return (
@@ -83,11 +87,12 @@ function LineMoves({
               style={active ? { boxShadow: "inset 0 0 0 1px var(--accent)" } : undefined}
             >
               {entry.san}
-              {move ? (
-                <ClassificationIcon classification={move.classification} size={14} />
-              ) : (
-                <span className="size-1.5 rounded-full bg-[var(--ink-faint)] animate-soft-pulse" aria-label="Sedang dinilai" />
-              )}
+              {judged &&
+                (move ? (
+                  <ClassificationIcon classification={move.classification} size={14} />
+                ) : (
+                  <span className="size-1.5 rounded-full bg-[var(--ink-faint)] animate-soft-pulse" aria-label="Sedang dinilai" />
+                ))}
             </button>
           </span>
         );
@@ -167,6 +172,10 @@ function Verdict({
  * its score sheet, a verdict on each move you try (judged just as the game's
  * own moves are), the engine's view of where it stands, and the way back.
  * Nothing here touches the game or its accuracy.
+ *
+ * The same card shows a line the ENGINE suggested (opened from "Kenapa langkah
+ * ini brilian?", see why-panel.tsx): it is named as the engine's, its moves get
+ * no verdicts, and the way back leads to the move it explains.
  */
 export function WhatIfPanel() {
   const { variation, moves } = useVariationAnalysis();
@@ -181,11 +190,18 @@ export function WhatIfPanel() {
 
   if (!variation) return null;
 
+  const engineLine = variation.engine ?? null;
   const replaced = moveList[variation.branchIndex + 1];
   const atMove = variation.cursor >= 0 ? variation.moves[variation.cursor] : undefined;
   const atMoveAnalysis = variation.cursor >= 0 ? (moves[variation.cursor] ?? null) : null;
   const lines = [...(evaluation?.lines ?? [])].sort((a, b) => a.multipv - b.multipv).slice(0, 2);
   const thinking = evaluation !== null && evaluation.depth < WHATIF_DEPTH && engine !== "error";
+
+  function leave() {
+    // A line the engine suggested is played automatically: stop that before leaving it.
+    stopPlayback();
+    exitVariation();
+  }
 
   function playBest(uci: string) {
     // Replace the move under the cursor with the engine's choice.
@@ -195,16 +211,22 @@ export function WhatIfPanel() {
 
   return (
     <section
-      aria-label="Jalur alternatif"
+      aria-label={engineLine ? "Garis mesin" : "Jalur alternatif"}
       className="flex flex-col gap-3 border-b border-[var(--bd)] bg-[var(--p2)] p-4"
     >
       <header className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2">
-          <GitBranch className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          {engineLine ? (
+            <Cpu className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          ) : (
+            <GitBranch className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          )}
           <div className="min-w-0">
-            <h3 className="text-sm font-bold leading-tight">Jalur alternatif</h3>
-            <p className="truncate text-xs text-[var(--ink-muted)]">
-              {replaced ? (
+            <h3 className="text-sm font-bold leading-tight">{engineLine ? "Garis mesin" : "Jalur alternatif"}</h3>
+            <p className="truncate text-xs text-[var(--ink-muted)]" title={engineLine?.title}>
+              {engineLine ? (
+                engineLine.title
+              ) : replaced ? (
                 <>
                   Alih-alih <span className="font-mono">{moveLabel(replaced)}</span>
                 </>
@@ -214,14 +236,14 @@ export function WhatIfPanel() {
             </p>
           </div>
         </div>
-        <Button size="sm" variant="outline" onClick={exitVariation}>
+        <Button size="sm" variant="outline" onClick={leave}>
           Kembali ke partai
         </Button>
       </header>
 
-      <LineMoves variation={variation} analyzed={moves} onSelect={goToVariationPly} />
+      <LineMoves variation={variation} analyzed={moves} judged={!engineLine} onSelect={goToVariationPly} />
 
-      {atMove && (
+      {atMove && !engineLine && (
         <Verdict
           entry={atMove}
           move={atMoveAnalysis}
@@ -263,7 +285,9 @@ export function WhatIfPanel() {
       </div>
 
       <p className="text-[11px] leading-snug text-[var(--ink-faint)]">
-        Langkah di sini hanyalah jalur samping: tidak mengubah partai maupun akurasinya. Tekan Esc untuk kembali.
+        {engineLine
+          ? "Ini garis yang disarankan mesin, bukan langkah partai: tidak mengubah partai maupun akurasinya. Mainkan langkahmu sendiri untuk menyimpang darinya, atau tekan Esc untuk kembali ke partai."
+          : "Langkah di sini hanyalah jalur samping: tidak mengubah partai maupun akurasinya. Tekan Esc untuk kembali."}
       </p>
     </section>
   );

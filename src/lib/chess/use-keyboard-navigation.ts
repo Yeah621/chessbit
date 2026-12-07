@@ -84,6 +84,8 @@ export function useKeyboardNavigation() {
           // not swallow the key from dialogs) when no line is open.
           if (useGameStore.getState().variation) {
             event.preventDefault();
+            // A line the engine suggested is played automatically; leaving it must not leave auto-play running on through the game.
+            stopPlayback();
             exitVariation();
           }
           break;

@@ -76,6 +76,8 @@ interface BoardUiState {
   /** Draw a green arrow for the move that should have been played, on moves the
    *  review flagged (inaccuracy / mistake / miss / blunder). */
   showBestAlternative: boolean;
+  /** Show the "Kenapa brilian?" explanation under a Brilliant or Great move (collapsed when off). */
+  showMoveExplanation: boolean;
   /** A live Stockfish searches the position on the board (separate from the game review). */
   liveEngine: boolean;
   /** Draw the live engine's recommended moves as arrows on the board. */
@@ -94,6 +96,7 @@ interface BoardUiState {
   setShowBadges: (show: boolean) => void;
   setSoundOn: (on: boolean) => void;
   setShowBestAlternative: (show: boolean) => void;
+  setShowMoveExplanation: (show: boolean) => void;
   setLiveEngine: (on: boolean) => void;
   setShowEngineArrows: (show: boolean) => void;
   setEngineLines: (lines: number) => void;
@@ -109,6 +112,7 @@ const PERSISTED_KEYS = [
   "showBadges",
   "soundOn",
   "showBestAlternative",
+  "showMoveExplanation",
   "liveEngine",
   "showEngineArrows",
   "engineLines",
@@ -132,7 +136,15 @@ function sanitize(saved: unknown): Partial<BoardUiState> {
     if (s.arrowStyle in ARROW_STYLES) clean.arrowStyle = s.arrowStyle as ArrowStyleId;
     else if (s.arrowStyle in renamed) clean.arrowStyle = renamed[s.arrowStyle];
   }
-  for (const key of ["showArrows", "showBadges", "soundOn", "showBestAlternative", "liveEngine", "showEngineArrows"] as const) {
+  for (const key of [
+    "showArrows",
+    "showBadges",
+    "soundOn",
+    "showBestAlternative",
+    "showMoveExplanation",
+    "liveEngine",
+    "showEngineArrows",
+  ] as const) {
     if (typeof s[key] === "boolean") clean[key] = s[key] as boolean;
   }
   if (typeof s.engineLines === "number" && (ENGINE_LINE_CHOICES as readonly number[]).includes(s.engineLines)) {
@@ -154,6 +166,7 @@ export const useBoardUiStore = create<BoardUiState>()(
       showBadges: true,
       soundOn: true,
       showBestAlternative: true,
+      showMoveExplanation: true,
       liveEngine: true,
       showEngineArrows: true,
       engineLines: 3,
@@ -167,6 +180,7 @@ export const useBoardUiStore = create<BoardUiState>()(
       setShowBadges: (showBadges) => set({ showBadges }),
       setSoundOn: (soundOn) => set({ soundOn }),
       setShowBestAlternative: (showBestAlternative) => set({ showBestAlternative }),
+      setShowMoveExplanation: (showMoveExplanation) => set({ showMoveExplanation }),
       setLiveEngine: (liveEngine) => set({ liveEngine }),
       setShowEngineArrows: (showEngineArrows) => set({ showEngineArrows }),
       setEngineLines: (engineLines) => set({ engineLines }),

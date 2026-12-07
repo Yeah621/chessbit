@@ -18,6 +18,11 @@ const NONE: Array<AnalyzedMove | null> = [];
  * when the line or a FINISHED search changes — not on every snapshot of a
  * search in progress, nor on every tick of the game review — so what depends
  * on it (the board's highlight and badge) stays still in between.
+ *
+ * A line the ENGINE suggested (see Variation.engine) is not judged at all:
+ * every move of it is the engine's own choice, so a verdict on each would only
+ * pin "Best" and the odd "Great" badge on moves that are there to be read, not
+ * graded. `moves` is empty for such a line.
  */
 export function useVariationAnalysis(): { variation: Variation | null; moves: Array<AnalyzedMove | null> } {
   const variation = useGameStore((s) => s.variation);
@@ -34,7 +39,7 @@ export function useVariationAnalysis(): { variation: Variation | null; moves: Ar
       : null;
 
   const moves = useMemo(
-    () => (variation ? analyzeVariation(variation, finished, lossIntoBranch) : NONE),
+    () => (variation && !variation.engine ? analyzeVariation(variation, finished, lossIntoBranch) : NONE),
     [variation, finished, lossIntoBranch]
   );
 

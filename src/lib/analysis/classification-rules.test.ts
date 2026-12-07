@@ -295,7 +295,7 @@ test("loss bands map to Best / Excellent / Good / Inaccuracy / Mistake / Blunder
     [15.5, "blunder"],
   ];
   for (const [loss, expected] of cases) {
-    // Not the engine's move (so the search-noise allowance doesn't apply).
+    // Not the engine's move: Lichess never judges the engine's own top move, any other one is judged.
     const cls = classify({ ...QUIET, bestUci: "e2e3", bestWin: 60, secondWin: 55, afterWin: 60 - loss });
     assert.equal(cls, expected, `a loss of ${loss} win% should be ${expected}`);
   }

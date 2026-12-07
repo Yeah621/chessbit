@@ -49,6 +49,182 @@ Chess.com-style move classification with a proper icon system, an
 animated evaluation bar and graph, and a clean dark/light UI built around
 the board.
 
+## What changed after "when a brilliant move shows up, can there be a 'what if' that shows why the engine calls it brilliant?"
+
+**Yes: every Brilliant and Great move now gets an explanation card, with the engine's lines to play out on
+the board.** It appears under the coach card whenever the move on the board carries one of those two labels,
+whoever played it — including the opponent's brilliancy in a game you lost.
+
+**What the research found first.** Chess.com's Game Review only *stamps* a move: Brilliant is a good piece
+sacrifice that is best or near-best in a position that was not already completely winning, Great is the
+critical, only-good move. The written reason is a paid coach feature there (the free part is the label,
+"Show Line" and "Retry"); Lichess has no Brilliant label at all, and no free tool writes the reason in words.
+So there was nothing to copy, and the card reads the reason off the review's own data instead.
+
+**What the card says.** Every sentence is built from facts replayed with chess.js out of the lines the review
+already stored for that move (MultiPV 2, the position before and after it) — there is no new engine search:
+
+- **The sacrifice**: the piece the engine's best reply takes and its value, minus whatever the move itself
+  captured, so a trade is not presented as a gift (the "net cost").
+- **The material along the engine's line** (up to 10 plies): how far the mover sinks, and the move that brings
+  the balance back — or, when it never comes back, that the compensation is in the position, not in material.
+- **A forced mate** the engine sees after the move, or the move being checkmate itself.
+- **The alternative**: the engine's runner-up when the played move was its first choice (what it was worth and
+  how many win-chance points lower), or the engine's own first choice when the played move was not it.
+- **The evaluation** before and after the move, in words.
+
+**Lines to play (the "what if").** Up to three buttons under the sentences, each one an engine line from the
+review: *Jika lawan memakannya* (the best reply and what follows; *Lanjutan terbaik mesin* when nothing was
+sacrificed), *Jika lawan tidak memakannya* (the engine's second reply — only when something was sacrificed and
+that reply really leaves it alone) and *Jika bukan langkah ini: …* / *Pilihan pertama mesin: …* (the best other
+move, from the position *before* the move). A button opens the line on the board and starts auto-play.
+
+- It opens as a "Garis mesin" in the what-if panel — a variation like the ones you play yourself, so the game,
+  its move list and its stored analysis are untouched — but its moves are **not judged** (no verdict icons or
+  badges: they are the engine's moves, not yours).
+- It stays the engine's until you play a *different* move; then it becomes an ordinary "Jalur alternatif" and
+  your moves are judged like any other what-if line.
+- "Kembali ke partai" and Esc close it, land on the explained move (not on the branch point) and stop the
+  auto-play. (The first browser run found a real bug here: auto-play kept running after leaving a line and
+  moved the game on by one ply. Fixed and pinned.)
+- The card has a chevron to collapse it; the choice is remembered (`showMoveExplanation` in
+  `lib/chess/board-ui-store.ts`).
+
+**What it does not do.** The engine says *that* a sacrifice works and shows *how* (the lines); it does not say
+*why* in terms of ideas — an attack on the king, a pin, a passed pawn — and the card says so in its footnote.
+The sentences stop where the data stops. Material is counted 1-3-3-5-9, and the lines are only as deep as the
+review's search was, so a verdict such as "compensation in the position" is the engine's, at that depth.
+
+| What | Where |
+|---|---|
+| Facts, sentences and lines (pure, no UI) | `lib/analysis/explain-move.ts` |
+| Engine lines as variations | `lib/chess/variation.ts` (`startEngineLine`, `variationExitPly`), `lib/chess/game-store.ts` (`openEngineLine`) |
+| The card | `components/board/why-panel.tsx` (placed in `review-panel.tsx`) |
+| Engine mode of the what-if panel and the coach card | `what-if-panel.tsx`, `coach-card.tsx` |
+| Auto-play that starts (rather than toggles) | `startPlayback()` in `lib/chess/playback.ts` |
+
+**How it is checked.** `explain-move.test.ts` (24 tests) runs on real positions of the Opera Game — the queen
+sacrifice 16. Qb8+, the rook sacrifice 13. Rxd7 with its net-cost, regained and positional-compensation cases,
+the mating 17. Rd8# as a Great move, and a colour-mirrored version — plus 7 tests for engine variations and 8
+for the store. Twelve deliberate breakages of `explain-move.ts` and six of the variation/store code were each
+caught by a test. In a browser (Playwright against the dev server) the Opera Game was reviewed and the card, the
+three lines, auto-play, Esc, the collapse and a move of one's own were exercised at desktop width, at 390 px
+and in the dark theme: 28 checks, no console errors. In that run 16. Qb8+ came out as Brilliant, with the
+accepted line 16... Nxb8 17. Rd8# and the runner-up 16. Qb7 at +3.41.
+
+**What this does not prove.** Those numbers are one run of the browser's Stockfish; another run or depth can
+label and explain a move differently. The wording was read for the cases above, not for every position.
+
+**Tests.** `npm test` now runs 348 tests.
+
+Sources for the Chess.com side: [How are moves classified?](https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-and-etc)
+and [Chess.com releases new Game Review](https://www.chess.com/news/view/chesscom-releases-new-game-review).
+
+## What changed after "can the per-phase accuracy be made as accurate as possible, or is there a source from Lichess?"
+
+**There is one, and it is now ported exactly.** Lichess computes a per-phase
+accuracy itself: `AccuracyPercent.phaseAccuracies` in lila
+(`modules/analyse/src/main/AccuracyPercent.scala`, master `2f7b7f5`, 2026-12-03),
+shown on its analysis page. The app used to approximate it (whole-game weights
+regrouped by phase); `phaseAccuracies` in `lib/analysis/game-stats.ts` now does
+what lila does:
+
+- **A phase is scored on its own.** Its slice is the positions inside the phase
+  plus the one just before it, run through the whole-game algorithm again with
+  its own window size (moves in the slice / 10, clamped to 2–8), its own padded
+  first windows and its own volatility weights.
+- **The first move of a phase starts from where the previous phase ended** (the
+  evaluation of the last position before it, lila's own test
+  `phase accuracy uses previous phase eval`).
+- **A move belongs to the phase of the position it arrives at** (it used to be the
+  position it was played from). The move counts, ACPL, grades, the "Langkah a–b"
+  range and the key moments of each phase use the same rule, so everything in one
+  phase's section is about the same moves; lila's Insight module assigns moves to
+  phases the same way.
+- **Where Lichess shows nothing, so does the app.** No phase accuracy at all
+  for a game without a middlegame (`div.middle.so`), and none for a phase in which
+  only one player moved (`gameAccuracy` needs both). The Phases tab now says why
+  instead of showing two bare dashes. ACPL, move counts and grades are the app's
+  own extras and stay.
+- A game from a custom start position is divided by the game's own position
+  numbers; lila's `JsonView.augmentLocalAnalysis` (analyses done by the browser's
+  engine, like here) shifts the division by the start ply for the same effect.
+
+**How it is checked.** `scripts/lila-reference.py` is a literal, line-by-line
+Python port of the Scala (`WinPercent`, `Maths`, `gameAccuracy`, `phaseAccuracies`),
+not of this app's TypeScript. It reproduces the whole-game numbers that were
+already pinned, lila's own phase vector (White's middlegame ≈ 11.5, lila asserts
+< 20), and produces the 11 golden games now in `lichess-parity.test.ts` (windows
+from 2 to 8, a slice that starts after White's or after Black's move, scores past
+the ±1000 cap, a phase with one player only, no middlegame, a middlegame from the
+first position). The TypeScript agrees with all of them to 1e-9. I also broke the
+port on purpose in three ways (judge the first move of a phase from its own
+"before", assign a move to the phase it is played from, drop the both-players
+rule): each is caught by a test. `python3 scripts/lila-reference.py` prints the
+golden table again.
+
+**What this does not prove.** The check is against lila's source, not against the
+figures lichess.org shows for a real game, and the engine still differs (browser
+Stockfish at a depth versus Lichess's server analysis), so a game's phase numbers
+will be close to, not identical with, lichess.org's. Lichess shows them as whole
+numbers; the app keeps one decimal.
+
+**Tests.** `npm test` now runs 309 tests (the phase tests in `game-stats.test.ts`
+were rewritten for the arrival rule; the new golden ones are in
+`lichess-parity.test.ts`).
+
+## What changed after "is the scoring exactly Lichess's? and remove the click sound"
+
+**The click sound is gone.** Every button, tab and toggle used to play a short
+synthesised "tick" (a 60 ms triangle-wave blip: `playTick` in `lib/sound.ts`,
+fired by one capturing listener in `lib/use-ui-feedback.ts`). It was removed
+outright: pressing a control makes no sound any more, only the soft press ripple
+remains (still skipped under `prefers-reduced-motion`). The board's own move and
+capture sounds (the standard Lichess samples) are untouched and still follow the
+speaker button in the header; switching that off silences the board too.
+
+**Scoring checked line by line against Lichess's current source** (lila master
+`2f7b7f5`, 2026-12-03; scalachess `19e9ef9`; scalalib `d5eceb9`). The core maths
+was already identical; three behaviours were not, and are fixed.
+
+| Piece | Lichess (source) | Here | Verdict |
+|---|---|---|---|
+| Win% curve | `WinPercent.fromCentiPawns`: 50 + 50·(2/(1 + e^(−0.00368208·cp)) − 1), cp capped at ±1000, a mate = the cap | `win-percent.ts` | same |
+| Per-move accuracy | `AccuracyPercent.fromWinPercents`: 103.1668…·e^(−0.0435441…·Δwin%) − 3.1669…, +1 bonus, clamped 0–100 | same | same |
+| Game accuracy | mean of the volatility-weighted mean and the harmonic mean (each value floored at 1); window = clamp(moves / 10, 2, 8); weight = population σ of the window, clamped 0.5–12 | same | same |
+| Start position | the engine's own reading (`Analysis.infosWithInitial`); the fixed +15cp only for very old analyses | the engine's own reading | **fixed** (the standard start used to be a fixed +15cp) |
+| Inaccuracy / Mistake / Blunder | `CpAdvice`: winning chances fall by ≥ 0.1 / 0.2 / 0.3, read on the **raw** centipawns | same | **fixed** (scores were capped at ±1000 first, so a fall from +30 to +7.99 pawns went unflagged) |
+| Which moves are judged | only when the engine's best move is not the move played (`info.hasVariation`) | same: the engine's top move is never flagged, but its accuracy still counts the raw drop | **fixed** (a 5-point "search noise" allowance stood in for this) |
+| Mate rules | `MateAdvice`, the 999 / 700cp lines | same | same |
+| ACPL | `AccuracyCP.diffsList`: ±1000, a mate = the cap, whole number (`Math.round`) | same, from the engine's start reading | same |
+| Phases | scalachess `Divider` | same | same |
+| Per-phase accuracy | every phase slice recomputed on its own | same since the newest pass, see the section above (it used whole-game weights) | **fixed** later |
+| Brilliant / Great / Best / Excellent / Good / Miss / Book | none | Chess.com-style labels layered on top of Lichess's verdict | extra |
+| Engine | server Stockfish (NNUE), 1,000,000 nodes per move for a game, cloud evaluations reused | browser Stockfish to a depth | close, not identical |
+
+**What changes on screen.** The engine's first choice is now always "Best" (or
+Great / Brilliant / Book when those apply), even when the deeper search disagreed
+by a few points; those points are no longer swallowed by a label, but they still
+cost accuracy exactly as in Lichess. Any other move is judged on the raw
+centipawns, so a fall from a huge advantage (+30 pawns) to a merely huge one
+(+7.99) can be an Inaccuracy, as on lichess.org. Accuracy and ACPL now begin from
+what the engine said about the start position instead of +15cp, which only
+touches the first move (and the first window).
+
+**Still not identical.** The engine and its depth (never compared with
+lichess.org's output for the same game); a finished game counts as a decided
+result (checkmate 100/0, stalemate 50) where Lichess leaves the mated final
+position out of its sequence (negligible effect); the Chess.com-style labels,
+which Lichess does not have.
+
+**Tests.** `npm test` runs 301 tests. New ones pin: lila's own
+`AccuracyPercentTest` vectors (15 games, same tolerances); the raw-centipawn
+judgement down to the whole centipawn (+3000 → +799 is an Inaccuracy, → +800 is
+not); "the engine's top move is never flagged, yet its accuracy sees the drop";
+the engine's reading of the start position; and the window weights (floor,
+ceiling, padded first windows). The golden-number games from the independent
+reference pass unchanged.
+
 ## What changed after "add Deep Search and the other analyses"
 
 The judging itself is unchanged (see the next section); this pass adds the
@@ -79,10 +255,12 @@ miss / blunder, the board's position marked, hover shows the move, score
 
 **Game insights** (`game-insights.tsx`, `game-stats.ts`, `game-phases.ts`).
 Average centipawn loss per player (Lichess's definition: one White-perspective
-sequence, scores capped at ±1000, a mate counts as the cap, the standard start
-counts as +15cp), and accuracy and ACPL for the opening, middlegame and endgame.
+sequence, scores capped at ±1000, a mate counts as the cap, the start position
+worth the engine's own reading of it), and accuracy and ACPL for the opening,
+middlegame and endgame.
 The phases are Lichess's `Divider` (scalachess) ported as is, and a move belongs
-to the phase of the position it was played from.
+to the phase of the position it arrives at (as in lila; it was first the position
+it was played from, see the newest section above).
 
 **Annotated PGN** (`pgn-export.ts`). *Copy PGN* / *Download .pgn* write the game
 with `{ [%eval 0.34] }` after every analysed move (`[%eval #3]` for a mate, from
@@ -117,10 +295,9 @@ found real gaps in my own tests, which are now closed.
 - A Deep Search to depth 32 or 40 in browser WebAssembly is slow (minutes per
   position, two positions per stage). It is why *Stop* exists. Server analysis
   (Lichess) and a browser engine will not give identical numbers.
-- ACPL is shown rounded; Lichess may truncate (under 1cp). The phase `score`
-  table in `game-phases.ts` was read from a page summary of scalachess (two
-  consistent reads), and checked against a separate Python port, but never run
-  against Lichess itself.
+- ACPL is shown as a whole number, rounded the way Lichess does (`Math.round`).
+  `game-phases.ts` was re-read against scalachess's `Divider` at its current
+  source and matches; it has never been run against Lichess's own output.
 - Not done: Chess.com's "Game Rating" (an estimate from its own proprietary
   model) and opening names (the book here knows positions, not names).
 
@@ -226,17 +403,13 @@ dev server, send the full call stack.
 
 **Accuracy: harmonic-mean floor.** Lichess's harmonic mean takes each move's
 accuracy as at least 1 before taking reciprocals (`HARMONIC_FLOOR` in
-`win-percent.ts`; set it to 0 for the plain mathematical mean). The source of
-that helper (`scalalib`, a separate repository) could not be opened here, even on
-a second try: this rests on two third-party ports of Lichess's accuracy that report
-it (one quotes the Scala line `1 / Math.max(1, v)`; neither links the file), so it
-is probable, not proven. The same goes for the population standard deviation: the
-only statement found is an AI review comment on one of those ports.
-It only matters for a move that gave up nearly the whole game (accuracy under
-1, a win% drop of roughly 80 or more): e.g. 39 moves at 92% plus one at 0%
-now scores about 58.9 instead of 44.9. The golden numbers in
-`lichess-parity.test.ts` were regenerated from the Python reference, which was
-changed the same way (`npm test`: 212 tests).
+`win-percent.ts`; set it to 0 for the plain mathematical mean). This was first
+taken from two third-party ports; it has since been confirmed in lila's own
+helper (scalalib `Maths.harmonicMean`: `1 / Math.max(1, v)`), and so has the
+population standard deviation (÷ n) behind the window weights
+(`Maths.standardDeviation`). It only matters for a move that gave up nearly the
+whole game (accuracy under 1, a win% drop of roughly 80 or more): e.g. 39 moves
+at 92% plus one at 0% scores about 58.9 instead of 44.9.
 
 **How close the numbers are to Lichess and to Chess.com**
 
@@ -245,11 +418,9 @@ changed the same way (`npm test`: 212 tests).
   tests against an independent reference. Never compared with Lichess's output
   for the same game, and a browser Stockfish is not Lichess's server analysis,
   so expect close, not identical.
-- Deliberate differences: the *per-phase* accuracy re-uses the whole game's
-  weights and assigns a move to the phase of the position it was played from,
-  whereas Lichess recomputes each phase slice on its own (fresh +15cp start,
-  fresh windows); a game that starts from a custom FEN uses the engine's real
-  reading of that position, where Lichess always assumes +15cp.
+- The *per-phase* accuracy is lila's own function (`phaseAccuracies`): each phase
+  slice recomputed on its own, each move assigned by the position it arrives at.
+  It used to be a deliberate difference; it no longer is.
 - Chess.com: only the labels, symbols and vocabulary are imitated. Its accuracy
   model, its thresholds and its Game Rating are proprietary and not replicated,
   so its numbers can differ by several points. To compare, import the same game
@@ -284,9 +455,9 @@ open-source code of lila / scalachess and pinned by `lichess-parity.test.ts`.
   deepest reading any ply holds for it, and both neighbours are re-judged
   (`harmonizeSharedEvaluations`).
 - **Accuracy** keeps Lichess's per-move formula and windowed game weighting,
-  now fed from that single sequence of positions with the standard starting
-  position counted at +15cp (`Cp.initial`) instead of what the engine says
-  about it.
+  fed from that single sequence of positions. (This pass counted the standard
+  starting position at +15cp; the newest section replaced that with the engine's
+  own reading, which is what current Lichess does.)
 
 **Chess.com's vocabulary on top** (`classify-move.ts`). The Lichess verdict
 comes first. Moves it does *not* flag then get the Chess.com label: Brilliant,
@@ -297,11 +468,8 @@ you were winning, you no longer are). Icons and colours are unchanged.
 
 **Deliberate departures from Lichess**
 
-- **Top-move noise, labels only.** If you play the engine's own top move, a
-  measured drop under 5 win% points is read as the two depth-limited searches
-  disagreeing, so the *label* does not call a recommended move an Inaccuracy.
-  Accuracy never forgives it any more (it used to), so accuracy can come out a
-  little lower than in the previous version.
+- *(Removed since: the top-move "noise" allowance. The newest section replaced
+  it with Lichess's own rule: the engine's top move is never judged at all.)*
 - A finished game counts as a decided result (checkmate 100/0, stalemate 50);
   Lichess leaves the mated final position out of its sequence. The effect on
   accuracy is negligible.
@@ -310,20 +478,17 @@ you were winning, you no longer are). Icons and colours are unchanged.
 
 **What is not identical to Lichess, and what could not be verified**
 
-- **The engine.** Lichess analyses on servers (about two million nodes per
-  position); this app's Stockfish runs in the browser to a depth (quick scan,
+- **The engine.** Lichess analyses on servers (1,000,000 nodes per move for a
+  game or study, plus cached cloud evaluations); this app's Stockfish runs in the
+  browser to a depth (quick scan,
   deeper re-check of critical plies, optional Deepen). The maths is Lichess's,
   the numbers feeding it are not, so expect close, not identical. Compare
   against Lichess's own analysis of the same game.
-- **`Advice.scala`** (the 5/10/15 thresholds and the mate rules) could only be
-  read at an older lila commit; the current file was blocked from my fetcher.
-  If Lichess has retuned them since, they are plain constants in
-  `lichess-judgement.ts`.
-- **Standard deviation of the window weights**: this port divides by n; I could
-  not confirm that from source. If Lichess divides by n−1, simulated games
-  (800 player scores) differ by 0.07–0.09 accuracy points on average, 0.6 at the
-  99th percentile, 1.1 at worst; more only in very short games containing a
-  near-zero-accuracy move.
+- **`Advice.scala`** (the 5/10/15 thresholds and the mate rules) was first read
+  at an older lila commit. It has since been re-read at the current master (see
+  the newest section): thresholds and mate rules are unchanged.
+- **Standard deviation of the window weights**: ÷ n (population), as in
+  scalalib's `Maths.standardDeviation`.
 - Nothing here was run with a real Stockfish or with the real `chess.js` and
   react-chessboard (stand-ins were used; see "Latest changes"). WintrChess's own
   source was not read.
@@ -463,8 +628,8 @@ amount of reading could. Fixed, in order of how they showed up:
   everywhere. Colors live in one place (`classification-style.ts`) and
   drive the badge, board tint, graph dots, and move list together.
 - **Accuracy is now an exact port of Lichess's algorithm**, not an
-  approximation (extended in the newest section: one evaluation per position,
-  +15cp start). Verified against lila's actual source
+  approximation (extended since: one evaluation per position, and the start
+  taken from the engine's own reading — see the newest section). Verified against lila's actual source
   (`AccuracyPercent.scala`): the per-move formula includes the "+1
   uncertainty bonus" an earlier port had dropped, and the game score uses
   Lichess's volatility-weighted mean (sliding windows of total-plies/10,
@@ -472,13 +637,10 @@ amount of reading could. Fixed, in order of how they showed up:
   its weight) averaged with the harmonic mean. The TypeScript was executed
   and cross-checked against a separate line-by-line transliteration of the
   Scala on 4,000 random games (max difference ~6e-14).
-- **One deliberate departure**, documented in `classify-move.ts`: if you
-  play the engine's own top move, a measured drop of less than 5 win-percent
-  points is treated as search noise (the two depth-limited searches — parent
-  best line vs. child position — disagreeing) in the *label*, so a move the
-  engine recommends is not called an Inaccuracy. Larger drops are untouched
-  and still trigger the deeper re-check. (Since the Lichess pass this no longer
-  touches the accuracy figure — see the newest section.)
+- **A departure that no longer exists**: this pass forgave a measured drop of
+  under 5 win-percent points on the engine's own top move in the *label*. That
+  allowance is gone, replaced by Lichess's own rule (the engine's top move is
+  never judged at all) — see the newest section.
 
 **About scores that look lower than Chess.com's.** Lichess's formula is not
 the strict one: in every side-by-side comparison of the same game that turned

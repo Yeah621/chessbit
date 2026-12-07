@@ -9,8 +9,11 @@ import { sampleGames } from "./sample-games";
 import {
   routeMove,
   setVariationCursor,
+  startEngineLine,
   takeBackInVariation,
+  variationExitPly,
   variationFen,
+  type EngineLineRequest,
   type Variation,
 } from "./variation";
 
@@ -126,7 +129,12 @@ interface GameState {
   makeMove: (from: Square, to: Square, promotion?: string) => boolean;
   /** Moves within the open "what if" line (-1 = its branch point). */
   goToVariationPly: (cursor: number) => void;
-  /** Closes the "what if" line and returns to the game position it branched from. */
+  /** Puts a line the engine suggested (see explain-move.ts) on the board, at its
+   *  branch point, as a "what if" line beside the game. Replaces any line that
+   *  is open; the game and its review are untouched. False for a line with no moves. */
+  openEngineLine: (line: EngineLineRequest) => boolean;
+  /** Closes the "what if" line and returns to the game position it branched from
+   *  (for a line the engine suggested: the move that line explains). */
   exitVariation: () => void;
   /** Takes back the last move played (and any after the cursor in a "what if"
    *  line). Returns false when there is nothing that may be taken back — a
@@ -301,10 +309,23 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({ variation: next, currentFen: variationFen(next) });
   },
 
+  openEngineLine: (line) => {
+    const variation = startEngineLine(line);
+    if (!variation) return false;
+    const { moveList } = get();
+    set({
+      currentMoveIndex: Math.max(-1, Math.min(variation.branchIndex, moveList.length - 1)),
+      currentFen: variationFen(variation),
+      variation,
+      loadError: null,
+    });
+    return true;
+  },
+
   exitVariation: () => {
     const { variation } = get();
     if (!variation) return;
-    get().goToPly(variation.branchIndex);
+    get().goToPly(variationExitPly(variation));
   },
 
   takeBack: () => {
@@ -316,7 +337,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
       const next = takeBackInVariation(variation);
       if (next === null) {
         // Nothing of the line is left: back on the game position it branched from.
-        get().goToPly(variation.branchIndex);
+        get().goToPly(variationExitPly(variation));
       } else {
         set({ variation: next, currentFen: variationFen(next) });
       }

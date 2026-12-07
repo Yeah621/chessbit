@@ -29,6 +29,12 @@ export function stopPlayback(): void {
   if (ui.playing) ui.setPlaying(false);
 }
 
+/** Starts auto-play from wherever the board is, leaving it running when it already is (unlike `togglePlayback`). */
+export function startPlayback(): void {
+  const ui = useBoardUiStore.getState();
+  if (!ui.playing) ui.setPlaying(true);
+}
+
 /** Mounted once: steps the game forward while auto-play is on, and stops it at the end or on a new game. */
 export function useAutoplay() {
   const playing = useBoardUiStore((s) => s.playing);
