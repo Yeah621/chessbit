@@ -12,6 +12,7 @@ import {
   useBoardUiStore,
 } from "@/lib/chess/board-ui-store";
 import { pieceSrc } from "@/lib/chess/pieces";
+import { applyTheme, currentTheme, THEMES, THEME_LABEL, type Theme } from "@/lib/theme";
 
 /**
  * The "Pengaturan tampilan" button and its popover: piece set, board colors,
@@ -23,6 +24,8 @@ import { pieceSrc } from "@/lib/chess/pieces";
 export function ViewSettings() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  // null until the popover first opens: <html> already has the right theme, this only mirrors it.
+  const [theme, setTheme] = useState<Theme | null>(null);
 
   const pieceSet = useBoardUiStore((s) => s.pieceSet);
   const boardColor = useBoardUiStore((s) => s.boardColor);
@@ -43,6 +46,7 @@ export function ViewSettings() {
 
   useEffect(() => {
     if (!open) return;
+    setTheme(currentTheme());
     function onPointerDown(event: PointerEvent) {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
     }
@@ -71,6 +75,23 @@ export function ViewSettings() {
         <Icon name="tune" />
       </button>
       <div className={`settings-pop${open ? " open" : ""}`} role="group" aria-label="Pengaturan tampilan">
+        <h5>Tema</h5>
+        <div className="segmented" role="group" aria-label="Tema">
+          {THEMES.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className={theme === id ? "on" : undefined}
+              aria-pressed={theme === id}
+              onClick={() => {
+                applyTheme(id);
+                setTheme(id);
+              }}
+            >
+              {THEME_LABEL[id]}
+            </button>
+          ))}
+        </div>
         <h5>Set bidak</h5>
         <div className="piece-grid">
           {PIECE_SETS.map((id) => (

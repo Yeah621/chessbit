@@ -4,6 +4,7 @@ import { Fragment, type CSSProperties } from "react";
 
 import { Icon } from "@/components/icons";
 import { CLASSIFICATION_STYLES, ERROR_CLASSIFICATIONS } from "@/lib/analysis/classification-style";
+import { mateNote } from "@/lib/analysis/mate-note";
 import { bestLineOf, useCurrentPositionEvaluation, useViewedMove } from "@/lib/analysis/use-current-evaluation";
 import { lineWhiteWinPercent } from "@/lib/analysis/win-percent";
 import { useBoardUiStore } from "@/lib/chess/board-ui-store";
@@ -34,6 +35,7 @@ export function CoachCard() {
     analyzed && analyzed.bestMoveSan && ERROR_CLASSIFICATIONS.includes(analyzed.classification)
       ? analyzed.bestMoveSan
       : null;
+  const note = analyzed ? mateNote(analyzed) : null;
   const label = entry ? `${entry.moveNumber}${entry.color === "w" ? "." : "..."} ${entry.san}` : null;
   const blackAhead = best !== null && lineWhiteWinPercent(best) < 50;
 
@@ -58,6 +60,7 @@ export function CoachCard() {
                 {entry.san} — {style.label}
               </b>
               <p>{style.description}</p>
+              {note && <p className="mt-1 text-[12px] leading-snug text-[var(--mu)]">{note}</p>}
               {betterMove && (
                 <span className={`best-move${showBestAlternative ? "" : " off"}`}>
                   Langkah terbaik: {betterMove}

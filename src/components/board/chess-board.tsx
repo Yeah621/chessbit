@@ -49,7 +49,10 @@ const ENGINE_ARROW_COLORS = [
   "rgba(37,99,235,0.38)",
 ] as const;
 /** The from-square of the move just played. */
-const LAST_MOVE_FROM_TINT = "rgba(255, 220, 0, 0.4)";
+// A CSS variable so each theme picks its own (yellow in Terang/Gelap, rose in Neo).
+const LAST_MOVE_FROM_TINT = "var(--last-move)";
+// An outline on both squares of the last move (none in Terang/Gelap, an ink ring in Neo).
+const LAST_MOVE_RING = "var(--last-ring)";
 
 const CHECK_GLOW =
   "radial-gradient(circle at 50% 50%, rgba(255,59,59,0.95) 0, rgba(255,59,59,0.55) 34%, rgba(255,59,59,0) 74%)";
@@ -401,11 +404,12 @@ export function AnalysisBoard() {
     };
 
     if (lastMove) {
-      merge(lastMove.from, { backgroundColor: LAST_MOVE_FROM_TINT });
+      merge(lastMove.from, { backgroundColor: LAST_MOVE_FROM_TINT, boxShadow: LAST_MOVE_RING });
       merge(lastMove.to, {
         backgroundColor: playedClassification
-          ? `${CLASSIFICATION_STYLES[playedClassification].color}88`
+          ? `color-mix(in srgb, ${CLASSIFICATION_STYLES[playedClassification].color} var(--last-to-mix), transparent)`
           : LAST_MOVE_FROM_TINT,
+        boxShadow: LAST_MOVE_RING,
       });
     }
 

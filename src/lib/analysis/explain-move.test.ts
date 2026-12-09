@@ -1,9 +1,9 @@
 /**
- * Tests for "why is this move brilliant?" (explain-move.ts): that the reasons
+ * Tests for "why is this move brilliant?" (explain-move.ts): that the facts
  * are read correctly off the engine's lines — the piece that is given up, the
  * material along the line, a forced mate, what the runner-up was worth — for
- * either side, and that the lines offered to the board are legal and branch
- * from the right place.
+ * either side, that the lines offered to the board are legal and branch from
+ * the right place, and that no prose is written about them.
  *
  * The positions are the real Opera Game (Morphy, 1858), whose 13. Rxd7 and
  * 16. Qb8+ are the textbook sacrifices; the engine's numbers are supplied by
@@ -17,7 +17,6 @@ import { test } from "node:test";
 import { Chess } from "chess.js";
 
 import {
-  describeEvaluation,
   explainMove,
   lineText,
   LINE_PLIES,
@@ -183,12 +182,8 @@ test("16. Qb8+: the queen is the sacrifice, the engine's reply takes it, mate fo
   assert.equal(mateIn, 1);
   assert.equal(checkmate, false);
 
-  assert.match(explained.headline, /Putih mengorbankan vezir/);
-  assert.match(explained.headline, /skakmat paksa/);
-  const text = explained.points.join("\n");
-  assert.match(text, /menaruh vezir di b8 untuk dimakan: balasan terbaik Hitam, Nxb8, mengambilnya \(nilai 9\)/);
-  assert.match(text, /tertinggal 9 poin materi — tetapi garis itu berujung skakmat paksa \(dalam 1 langkah lagi\), jadi materi tidak lagi menentukan/);
-  assert.ok(!text.includes("Mesin melihat skakmat paksa"), "the mate is said once, with the sacrifice, not again on its own");
+  // Only facts and lines come back: no sentence is written about the sacrifice.
+  assert.deepEqual(Object.keys(explained).sort(), ["classification", "facts", "lines"]);
 });
 
 test("the queen sacrifice's lines: the accepted line, no declined line (one legal reply), the runner-up", () => {
@@ -214,9 +209,9 @@ test("the queen sacrifice's lines: the accepted line, no declined line (one lega
   assert.equal(instead.score, "+1.50");
 });
 
-test("the runner-up bullet gives what the alternative was worth and how far the win chance falls", () => {
+test("the runner-up fact gives what the alternative was worth and how far the win chance falls", () => {
   const { move, fenBefore } = queenSacrifice();
-  const { facts, points } = explainMove(move, fenBefore, QUEEN_SAC)!;
+  const { facts } = explainMove(move, fenBefore, QUEEN_SAC)!;
   const alternative = facts.alternative!;
   assert.equal(alternative.kind, "runner-up");
   assert.equal(alternative.san, "Rxd7");
@@ -224,22 +219,6 @@ test("the runner-up bullet gives what the alternative was worth and how far the 
   const expectedGap = move.winPercentBefore - winPercentFor("w", lineWhiteWinPercent(move.evalBefore.lines[1]!));
   assert.ok(Math.abs(alternative.gap - expectedGap) < 1e-9);
   assert.ok(alternative.gap > 30, "a mate against a +1.5 position is a wide gap");
-
-  const bullet = points.find((p) => p.startsWith("Tanpa langkah ini"))!;
-  assert.match(bullet, /pilihan terbaik berikutnya \(Rxd7\) menurut mesin: Putih lebih baik \(\+1\.50\) —/);
-  assert.match(
-    bullet,
-    new RegExp(
-      `peluang menang Putih ${Math.round(alternative.winPercent)}%, bukan ${Math.round(move.winPercentBefore)}% \\(selisih ${Math.round(alternative.gap)} poin\\)\\.$`
-    )
-  );
-});
-
-test("the evaluation bullet states the score before and after, in words", () => {
-  const { move, fenBefore } = queenSacrifice();
-  const { points } = explainMove(move, fenBefore, QUEEN_SAC)!;
-  const bullet = points.find((p) => p.startsWith("Evaluasi mesin"))!;
-  assert.equal(bullet, "Evaluasi mesin: sebelum langkah Putih punya skakmat paksa (M2); sesudahnya Putih punya skakmat paksa (M1).");
 });
 
 // ---------------------------------------------------------------------------
@@ -248,10 +227,8 @@ test("the evaluation bullet states the score before and after, in words", () => 
 
 test("13. Rxd7: what the move itself captured is netted off the rook that is given up", () => {
   const { move, fenBefore } = rookSacrifice(FULL_ROOK_LINE, { mate: 4 });
-  const { facts, points } = explainMove(move, fenBefore, ROOK_SAC)!;
+  const { facts } = explainMove(move, fenBefore, ROOK_SAC)!;
   assert.deepEqual(facts.sacrifice, { piece: "r", square: "d7", value: 5, replySan: "Rxd7", traded: 3, net: 2 });
-  assert.match(points[0]!, /menaruh benteng di d7 untuk dimakan: balasan terbaik Hitam, Rxd7, mengambilnya \(nilai 5\)/);
-  assert.match(points[0]!, /baru mengambil bidak senilai 3, jadi harga bersihnya 2/);
 });
 
 test("along the whole game line the lowest material is the queen sacrifice, and a mate ends it", () => {
@@ -268,24 +245,19 @@ test("along the whole game line the lowest material is the queen sacrifice, and 
 test("when the line wins the material back, the move that does it is named", () => {
   // Cut the line after 15. Bxd7+: White is a rook down for a knight, then takes the rook back.
   const { move, fenBefore } = rookSacrifice(["d8d7", "h1d1", "e7e6", "b5d7"], { cp: 400 });
-  const { facts, points, headline } = explainMove(move, fenBefore, ROOK_SAC)!;
+  const { facts } = explainMove(move, fenBefore, ROOK_SAC)!;
   assert.equal(facts.material.deficit, 2);
   assert.equal(facts.material.regainedBy, "15. Bxd7+");
   assert.equal(facts.mateIn, null);
-  assert.match(points.join("\n"), /sempat tertinggal 2 poin materi, lalu menyamakannya lewat 15\. Bxd7\+/);
-  assert.match(headline, /lalu materi kembali impas/);
 });
 
-test("when the material never comes back but the engine still likes the position, the compensation is said to be positional", () => {
+test("when the material never comes back the deficit stays and nothing is regained", () => {
   // The line ends while White is still the exchange down.
   const { move, fenBefore } = rookSacrifice(["d8d7", "h1d1", "e7e6"], { cp: 90 });
-  const { facts, points, headline } = explainMove(move, fenBefore, ROOK_SAC)!;
+  const { facts } = explainMove(move, fenBefore, ROOK_SAC)!;
   assert.equal(facts.material.deficit, 2);
   assert.equal(facts.material.regainedBy, null);
-  const text = points.join("\n");
-  assert.match(text, /Sampai akhir garis mesin \(3 langkah\) Putih tetap tertinggal 2 poin materi/);
-  assert.match(text, /mesin masih menilai posisinya Putih lebih baik \(\+0\.90\) — kompensasinya ada di posisi, bukan di materi/);
-  assert.match(headline, /dengan kompensasi posisi: mesin menilai Putih lebih baik \(\+0\.90\)/);
+  assert.equal(facts.material.plies, 3);
 });
 
 test("a second reply that does not take the piece becomes the 'declined' line", () => {
@@ -342,15 +314,12 @@ test("Great, no sacrifice: the runner-up is what makes it critical", () => {
   assert.equal(explained.facts.alternative?.kind, "runner-up");
   assert.equal(explained.facts.alternative?.san, "O-O");
 
-  const gap = Math.round(explained.facts.alternative!.gap);
-  assert.match(explained.headline, new RegExp(`^Langkah kritis: alternatif terbaik berikutnya menurunkan peluang menang Putih sebesar ${gap} poin\\.$`));
-  assert.ok(!explained.points.some((p) => p.includes("menaruh")), "no sacrifice bullet");
   assert.deepEqual(explained.lines.map((line) => line.id), ["accepted", "alternative"]);
   assert.equal(lineById(explained.lines, "accepted")!.title, "Lanjutan terbaik mesin");
   assert.equal(lineById(explained.lines, "alternative")!.title, "Jika bukan langkah ini: O-O");
 });
 
-test("a Great move that leads to a forced mate, without a sacrifice, says the mate on its own", () => {
+test("a Great move that leads to a forced mate, without a sacrifice, reports the mate as a fact", () => {
   // 14. Rd1: nothing is given up, but the engine now sees mate in three.
   const entry = GAME.entries[ROOK_TO_D1]!;
   const fenBefore = GAME.fensBefore[ROOK_TO_D1]!;
@@ -367,14 +336,10 @@ test("a Great move that leads to a forced mate, without a sacrifice, says the ma
   const explained = explainMove(move, fenBefore, ROOK_TO_D1)!;
   assert.equal(explained.facts.sacrifice, null);
   assert.equal(explained.facts.mateIn, 3);
-  assert.match(explained.headline, /membuka jalan ke skakmat paksa/);
-  const text = explained.points.join("\n");
-  assert.match(text, /Mesin melihat skakmat paksa untuk Putih setelah langkah ini \(dalam 3 langkah lagi\)/);
-  assert.ok(!text.includes("menaruh"), "no sacrifice");
   assert.equal(lineById(explained.lines, "accepted")!.text, "14... Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8#");
 });
 
-test("a Great move that gives checkmate says so, and has no line after it", () => {
+test("a Great move that gives checkmate is reported as one, and has no line after it", () => {
   const entry = GAME.entries[MATE]!;
   const fenBefore = GAME.fensBefore[MATE]!;
   const mated: EngineLine = {
@@ -395,10 +360,7 @@ test("a Great move that gives checkmate says so, and has no line after it", () =
   });
   const explained = explainMove(move, fenBefore, MATE)!;
   assert.equal(explained.facts.checkmate, true);
-  assert.match(explained.headline, /langsung menuntaskan partai dengan skakmat/);
-  assert.match(explained.points[0]!, /memberi skakmat/);
   assert.equal(lineById(explained.lines, "accepted"), undefined, "nothing is played after a mate");
-  assert.match(explained.points.join("\n"), /sesudahnya Putih menang dengan skakmat/);
 });
 
 test("a move the engine did not rank first is explained against the engine's first choice", () => {
@@ -412,11 +374,10 @@ test("a move the engine did not rank first is explained against the engine's fir
     before: [engineLine(1, ["e1g1", "a8d8"], { cp: 150 }), engineLine(2, ["e1c1", "a8d8"], { cp: 140 })],
     after: [engineLine(1, ["a8d8", "d1d7"], { cp: 140 })],
   });
-  const { facts, points, lines } = explainMove(move, fenBefore, CASTLE_LONG)!;
+  const { facts, lines } = explainMove(move, fenBefore, CASTLE_LONG)!;
   assert.equal(facts.alternative?.kind, "engine-top");
   assert.equal(facts.alternative?.san, "O-O");
   assert.ok(facts.alternative!.gap < 2);
-  assert.match(points.join("\n"), /Pilihan pertama mesin sebenarnya O-O \(\+1\.50\), tetapi langkah ini hampir sama baiknya/);
   assert.equal(lineById(lines, "alternative")!.title, "Pilihan pertama mesin: O-O");
 });
 
@@ -480,10 +441,7 @@ test("the same queen sacrifice by Black reads the same, with the sides turned ar
   assert.equal(black.facts.alternative?.kind, white.facts.alternative?.kind);
   assert.ok(Math.abs(black.facts.alternative!.gap - white.facts.alternative!.gap) < 1e-9);
 
-  assert.match(black.headline, /^Hitam mengorbankan vezir/);
-  assert.match(black.points.join("\n"), /balasan terbaik Putih, Nxb1, mengambilnya/);
-  assert.match(black.points.join("\n"), /Hitam tertinggal 9 poin materi — tetapi garis itu berujung skakmat paksa \(dalam 1 langkah lagi\)/);
-  assert.match(black.points.join("\n"), /pilihan terbaik berikutnya \(Rxd2\) menurut mesin: Hitam lebih baik \(-1\.50\) —/);
+  assert.equal(black.facts.alternative?.san, "Rxd2");
   assert.equal(lineById(black.lines, "accepted")!.text, "17. Nxb1 Rd1#");
   assert.equal(lineById(black.lines, "alternative")!.text, "16... Rxd2 17. Qxd2");
 });
@@ -519,21 +477,6 @@ test("a line is written the way a score sheet writes it", () => {
   assert.equal(moveLabel({ moveNumber: 13, color: "w", san: "Rxd7" }), "13. Rxd7");
 });
 
-test("describeEvaluation names who is ahead and by how much", () => {
-  const cp = (value: number) => engineLine(1, ["e2e4"], { cp: value });
-  assert.equal(describeEvaluation(cp(0)), "seimbang (0.00)");
-  assert.equal(describeEvaluation(cp(-24)), "seimbang (-0.24)");
-  assert.equal(describeEvaluation(cp(40)), "Putih sedikit lebih baik (+0.40)");
-  assert.equal(describeEvaluation(cp(-120)), "Hitam lebih baik (-1.20)");
-  assert.equal(describeEvaluation(cp(250)), "Putih unggul (+2.50)");
-  assert.equal(describeEvaluation(cp(-900)), "Hitam unggul telak (-9.00)");
-  assert.equal(describeEvaluation(engineLine(1, ["e2e4"], { mate: 3 })), "Putih punya skakmat paksa (M3)");
-  assert.equal(describeEvaluation(engineLine(1, ["e2e4"], { mate: -2 })), "Hitam punya skakmat paksa (-M2)");
-  const over: EngineLine = { multipv: 1, cp: null, mate: 0, depth: 0, pv: [], bestMoveUci: null, terminal: { kind: "checkmate", winner: "b" } };
-  assert.equal(describeEvaluation(over), "Hitam menang dengan skakmat");
-  assert.equal(describeEvaluation({ ...over, terminal: { kind: "stalemate" } }), "pat (remis)");
-});
-
 // ---------------------------------------------------------------------------
 // Missing or broken engine data
 // ---------------------------------------------------------------------------
@@ -544,11 +487,9 @@ test("without any engine lines the explanation is empty rather than wrong", () =
   const move = analysed({ entry, fenBefore, classification: "brilliant", before: [], after: [] });
   const explained = explainMove(move, fenBefore, QUEEN_SAC)!;
   assert.deepEqual(explained.lines, []);
-  assert.deepEqual(explained.points, []);
   assert.equal(explained.facts.sacrifice, null);
   assert.equal(explained.facts.alternative, null);
   assert.equal(explained.facts.mateIn, null);
-  assert.match(explained.headline, /menemukan pengorbanan yang tepat/);
 });
 
 test("a principal variation with an illegal move is used up to that move", () => {

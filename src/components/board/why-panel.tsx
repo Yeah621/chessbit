@@ -46,11 +46,11 @@ function LineButton({ line, active, onPlay }: { line: ExplainedLine; active: boo
 
 /**
  * "Why is this move brilliant?" — under the coach card when the move on the
- * board is Brilliant or Great (either side's): what it gave up, what the
- * engine expects to follow, what the alternative was worth, in sentences read
- * off the engine's own lines (see explain-move.ts), and each of those lines as a
- * button that plays it on the board (as a "Garis mesin", see what-if-panel.tsx)
- * so a claim can be checked by watching it happen.
+ * board is Brilliant or Great (either side's): the engine's own lines for it
+ * (what follows if the opponent takes, if it declines, what the alternative
+ * was; see explain-move.ts), each as a button that plays it on the board (as a
+ * "Garis mesin", see what-if-panel.tsx). No sentences are written about them:
+ * the person watches the line and judges it.
  *
  * It stays while one of its own lines is open — the move it explains is then
  * the one "back to the game" returns to — and goes when the person starts a
@@ -84,8 +84,8 @@ export function WhyPanel() {
   }, [analyzed, explainedIndex, startFen, moveList]);
 
   if (!analyzed || !explanation) return null;
-  // With neither a reason nor a line to show, a headline alone would explain nothing.
-  if (explanation.points.length === 0 && explanation.lines.length === 0) return null;
+  // The card is made of the lines it can play; without one there is nothing to show.
+  if (explanation.lines.length === 0) return null;
 
   const style = CLASSIFICATION_STYLES[explanation.classification];
   const activeId = variation?.engine?.id ?? null;
@@ -121,31 +121,12 @@ export function WhyPanel() {
       </header>
 
       {show && (
-        <>
-          <p className="text-[13px] font-medium leading-snug">{explanation.headline}</p>
-
-          {explanation.points.length > 0 && (
-            <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[13px] leading-snug text-[var(--ink-muted)] marker:text-[var(--ink-faint)]">
-              {explanation.points.map((point) => (
-                <li key={point}>{point}</li>
-              ))}
-            </ul>
-          )}
-
-          {explanation.lines.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-[11px] uppercase tracking-wide text-[var(--ink-faint)]">Putar di papan</p>
-              {explanation.lines.map((line) => (
-                <LineButton key={line.id} line={line} active={activeId === line.id} onPlay={play} />
-              ))}
-            </div>
-          )}
-
-          <p className="text-[11px] leading-snug text-[var(--ink-faint)]">
-            Dibaca dari garis-garis mesin yang tersimpan untuk langkah ini. Mesin menunjukkan bahwa langkahnya berhasil dan
-            bagaimana caranya, bukan ide di baliknya.
-          </p>
-        </>
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] uppercase tracking-wide text-[var(--ink-faint)]">Putar di papan</p>
+          {explanation.lines.map((line) => (
+            <LineButton key={line.id} line={line} active={activeId === line.id} onPlay={play} />
+          ))}
+        </div>
       )}
     </section>
   );

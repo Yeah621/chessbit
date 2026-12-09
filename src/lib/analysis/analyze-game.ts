@@ -25,9 +25,15 @@ const ALWAYS_CRITICAL: ReadonlySet<MoveClassification> = new Set([
   "brilliant",
   "great",
   "miss",
+  "inaccuracy",
   "mistake",
   "blunder",
 ]);
+
+/** Extra rounds deepenMoves may spend on plies that a pass left resting on an
+ *  uneven pair of evaluations (see deepenMoves). Each round only touches the
+ *  few plies next to the previous one, so two is plenty and it always ends. */
+const MAX_VERIFY_ROUNDS = 2;
 
 /** Mover-perspective win% at/above which a position is "already decided". */
 const DECIDED_WIN = 97;
@@ -51,7 +57,10 @@ function isDecided(move: { winPercentBefore: number; winPercentAfter: number }):
  * classification that's interesting enough to double-check (a shallow
  * search's "Brilliant"/"Great"/"Miss" is exactly the kind of call worth
  * confirming — and a "Mistake"/"Blunder" is worth confirming isn't actually
- * a "Miss" once seen deeper), or an endgame position where a couple of
+ * a "Miss" once seen deeper; an "Inaccuracy" is a call a depth-12 search
+ * makes on a few points of win% and, measured against a much deeper
+ * reference, is the label most often handed out wrongly), or an endgame
+ * position where a couple of
  * plies of extra depth changes a lot — unless that endgame position is
  * already decided (see isDecided).
  */
@@ -84,7 +93,11 @@ export function selectDeepenTargets(
   const targets: number[] = [];
   moves.forEach((move, idx) => {
     if (!move) return;
-    if (move.evalAfter.depth >= depth) return; // already at or beyond the target depth
+    // Already at or beyond the target depth only when BOTH evaluations the
+    // verdict rests on are: after a deepen pass a neighbouring ply holds the
+    // deeper reading of the shared position on one side only, and judging it
+    // "done" would leave a verdict built on an uneven pair unchecked.
+    if (Math.min(move.evalBefore.depth, move.evalAfter.depth) >= depth) return;
     if (!onlyCritical || isCriticalPly(move)) targets.push(idx);
   });
   return targets;
@@ -233,6 +246,36 @@ export interface DeepenOptions {
  * "after" is ply i+1's "before") only cost one extra engine search.
  */
 export async function deepenMoves(options: DeepenOptions): Promise<AnalyzedMove[]> {
+  const { startFen, moveList, client, depth, onlyCritical = true, onMove, onProgress, isCancelled } = options;
+  let current = [...options.moves];
+
+  // A pass re-searches the plies it targets, then hands the plies next to
+  // them the deeper reading of the position they share. That leaves such a
+  // neighbour holding one deep and one shallow evaluation, and a verdict
+  // built on an uneven pair is the likeliest to be wrong. A neighbour that
+  // ends up critical on that evidence (flagged, say) is therefore searched
+  // properly too, until none is left: with min(depth) as the "already deep
+  // enough" test, selectDeepenTargets finds exactly those plies.
+  for (let round = 0; round <= MAX_VERIFY_ROUNDS; round++) {
+    if (isCancelled?.()) break;
+    const { moves: after, processed } = await deepenPass({
+      startFen,
+      moveList,
+      moves: current,
+      client,
+      depth,
+      onlyCritical,
+      onMove,
+      onProgress,
+      isCancelled,
+    });
+    current = after;
+    if (processed === 0) break;
+  }
+  return current;
+}
+
+async function deepenPass(options: DeepenOptions): Promise<{ moves: AnalyzedMove[]; processed: number }> {
   const { startFen, moveList, moves, client, depth, onlyCritical = true, onMove, onProgress, isCancelled } =
     options;
 
@@ -241,6 +284,18 @@ export async function deepenMoves(options: DeepenOptions): Promise<AnalyzedMove[
   const targets = selectDeepenTargets(next, depth, onlyCritical);
 
   const cache = new Map<string, EngineEvaluation>();
+  // A position some ply already holds at (or past) the target depth needs no
+  // second search: the plies next to a re-searched one carry its deeper
+  // reading on the shared side only (see harmonizeSharedEvaluations).
+  next.forEach((move, idx) => {
+    const entry = moveList[idx];
+    if (!move || !entry) return;
+    const seed = (fen: string, evaluation: EngineEvaluation) => {
+      if (evaluation.depth >= depth && evaluation.lines.length > 0 && !cache.has(fen)) cache.set(fen, evaluation);
+    };
+    seed(fenBeforePly(startFen, moveList, idx), move.evalBefore);
+    seed(entry.fen, move.evalAfter);
+  });
   async function evalAt(fen: string): Promise<EngineEvaluation> {
     const hit = cache.get(fen);
     if (hit) return hit;
@@ -280,13 +335,13 @@ export async function deepenMoves(options: DeepenOptions): Promise<AnalyzedMove[
 
   // The plies either side of a re-searched one share a position with it; give
   // them the same (deeper) evaluation of it, even if the pass was cut short.
-  if (processed === 0) return next;
+  if (processed === 0) return { moves: next, processed };
   const { moves: harmonized, changed } = harmonizeSharedEvaluations(startFen, moveList, next);
   for (const idx of changed) {
     const move = harmonized[idx];
     if (move) onMove?.(move, idx);
   }
-  return harmonized;
+  return { moves: harmonized, processed };
 }
 
 export interface AnalyzeGameOptions {

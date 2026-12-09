@@ -104,6 +104,24 @@ function mateJudgement(prev: PovScore, next: PovScore): LichessJudgement | null 
 }
 
 /**
+ * The forced-mate event behind a verdict, when there is one — the same
+ * MateSequence lila's `MateAdvice` reads:
+ *  - "created": the move allows a forced mate against the mover (`mateIn` moves);
+ *  - "lost":    the mover had a forced mate (`mateIn` moves) and no longer does.
+ * Null when neither happened (a longer mate for the mover is never flagged).
+ * It exists so the interface can say WHY a move got a mark whose win% cost
+ * looks tiny: past the ±1000cp ceiling a mate barely moves win%, yet Lichess
+ * still marks the move that allowed it.
+ */
+export function mateEvent(prev: PovScore, next: PovScore): { kind: "created" | "lost"; mateIn: number } | null {
+  if (prev.mate === null && next.mate !== null && next.mate < 0) return { kind: "created", mateIn: -next.mate };
+  if (prev.mate !== null && prev.mate > 0 && (next.mate === null || next.mate < 0)) {
+    return { kind: "lost", mateIn: prev.mate };
+  }
+  return null;
+}
+
+/**
  * Lichess's judgement of a move, or null when Lichess would not flag it.
  * `prev` is the engine's best line BEFORE the move, `next` its evaluation of
  * the position AFTER the move actually played, both for the mover.

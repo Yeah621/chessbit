@@ -31,17 +31,22 @@ export const PIECE_SET_LABEL: Record<PieceSetId, string> = {
 };
 
 export interface BoardPalette {
-  id: "green" | "brown" | "blue" | "slate";
+  id: "theme" | "green" | "brown" | "blue" | "slate" | "pink" | "mint";
   label: string;
   light: string;
   dark: string;
 }
 
 export const BOARD_PALETTES: readonly BoardPalette[] = [
+  // Follows the theme: the colors come from --board-lt / --board-dk in globals.css
+  // (classic green in Terang and Gelap, candy pink in Neo).
+  { id: "theme", label: "Ikuti tema", light: "var(--board-lt)", dark: "var(--board-dk)" },
   { id: "green", label: "Hijau", light: "#eeeed2", dark: "#769656" },
   { id: "brown", label: "Cokelat", light: "#f0d9b5", dark: "#b58863" },
   { id: "blue", label: "Biru", light: "#dee3e6", dark: "#8ca2ad" },
   { id: "slate", label: "Abu-abu", light: "#cfd4e2", dark: "#6b7a99" },
+  { id: "pink", label: "Pink", light: "#fff4f9", dark: "#f48cbb" },
+  { id: "mint", label: "Mint", light: "#f6fff9", dark: "#46b97a" },
 ];
 export type BoardColorId = BoardPalette["id"];
 
@@ -160,7 +165,7 @@ export const useBoardUiStore = create<BoardUiState>()(
   persist(
     (set) => ({
       pieceSet: "cburnett",
-      boardColor: "green",
+      boardColor: "theme",
       arrowStyle: "Biasa",
       showArrows: true,
       showBadges: true,
@@ -191,6 +196,16 @@ export const useBoardUiStore = create<BoardUiState>()(
       name: "chesslens-view-prefs",
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
+      // v1: the board color now follows the theme by default; a saved "green"
+      // (the old default) becomes "theme" so the Neo board shows up too.
+      version: 1,
+      migrate: (persisted, version) => {
+        if (version < 1 && typeof persisted === "object" && persisted !== null) {
+          const saved = persisted as Record<string, unknown>;
+          if (saved.boardColor === "green") return { ...saved, boardColor: "theme" } as never;
+        }
+        return persisted as never;
+      },
       partialize: (state) =>
         Object.fromEntries(PERSISTED_KEYS.map((key) => [key, state[key]])) as Pick<BoardUiState, (typeof PERSISTED_KEYS)[number]>,
       merge: (saved, current) => ({ ...current, ...sanitize(saved) }),

@@ -49,31 +49,44 @@ Chess.com-style move classification with a proper icon system, an
 animated evaluation bar and graph, and a clean dark/light UI built around
 the board.
 
+## Neo theme (Neo-Brutalism Soft)
+
+A third theme, **Neo**, sits next to Terang and Gelap: ink-black strokes, white panels, bubblegum
+pink and mint green, hard offset shadows on soft round corners. It is the default theme. The header
+button cycles Neo → Terang → Gelap, and *Pengaturan tampilan → Tema* picks one directly.
+
+- All Neo styling is one block at the end of `src/app/globals.css` (`:root[data-theme="neo"]`),
+  driven by the `--nb-*` variables, so Terang and Gelap render exactly as before.
+- Default theme: `DEFAULT_THEME` in `src/lib/theme.ts`, plus `data-theme` on `<html>` in
+  `src/app/layout.tsx`. Set both to `"light"` or `"dark"` to start there instead.
+- The board follows the theme by default (new palette "Ikuti tema": classic green in Terang/Gelap,
+  pink in Neo). "Pink" and "Mint" are also selectable under *Warna papan*. A saved "Hijau" from the
+  old default is migrated to "Ikuti tema" once (`version: 1` in `lib/chess/board-ui-store.ts`).
+- The last move gets an outline in Neo (`--last-ring`); the destination square uses the move's
+  classification color at `--last-to-mix` strength.
+- A theme saved in the browser wins over the default, so if you used the app before, press the
+  header theme button once to see Neo.
+
 ## What changed after "when a brilliant move shows up, can there be a 'what if' that shows why the engine calls it brilliant?"
 
-**Yes: every Brilliant and Great move now gets an explanation card, with the engine's lines to play out on
-the board.** It appears under the coach card whenever the move on the board carries one of those two labels,
+**Yes: every Brilliant and Great move now gets a card with the engine's lines to play out on the board.**
+It appears under the coach card whenever the move on the board carries one of those two labels,
 whoever played it — including the opponent's brilliancy in a game you lost.
 
 **What the research found first.** Chess.com's Game Review only *stamps* a move: Brilliant is a good piece
 sacrifice that is best or near-best in a position that was not already completely winning, Great is the
 critical, only-good move. The written reason is a paid coach feature there (the free part is the label,
 "Show Line" and "Retry"); Lichess has no Brilliant label at all, and no free tool writes the reason in words.
-So there was nothing to copy, and the card reads the reason off the review's own data instead.
+So there was nothing to copy, and the card shows the review's own data instead — as lines to play, not as
+sentences (an earlier version wrote sentences such as "Putih mengorbankan benteng ..." from these facts; they
+read like canned text and were removed).
 
-**What the card says.** Every sentence is built from facts replayed with chess.js out of the lines the review
-already stored for that move (MultiPV 2, the position before and after it) — there is no new engine search:
+**What the card holds.** Only lines, no prose. They come from facts replayed with chess.js out of the lines the
+review already stored for that move (MultiPV 2, the position before and after it) — there is no new engine
+search. `explainMove` still returns those facts (the sacrifice and its net cost, the material along the line, a
+forced mate, the alternative) because they decide *which* lines are offered, but nothing writes them out.
 
-- **The sacrifice**: the piece the engine's best reply takes and its value, minus whatever the move itself
-  captured, so a trade is not presented as a gift (the "net cost").
-- **The material along the engine's line** (up to 10 plies): how far the mover sinks, and the move that brings
-  the balance back — or, when it never comes back, that the compensation is in the position, not in material.
-- **A forced mate** the engine sees after the move, or the move being checkmate itself.
-- **The alternative**: the engine's runner-up when the played move was its first choice (what it was worth and
-  how many win-chance points lower), or the engine's own first choice when the played move was not it.
-- **The evaluation** before and after the move, in words.
-
-**Lines to play (the "what if").** Up to three buttons under the sentences, each one an engine line from the
+**Lines to play (the "what if").** Up to three buttons, each one an engine line from the
 review: *Jika lawan memakannya* (the best reply and what follows; *Lanjutan terbaik mesin* when nothing was
 sacrificed), *Jika lawan tidak memakannya* (the engine's second reply — only when something was sacrificed and
 that reply really leaves it alone) and *Jika bukan langkah ini: …* / *Pilihan pertama mesin: …* (the best other
@@ -91,19 +104,18 @@ move, from the position *before* the move). A button opens the line on the board
   `lib/chess/board-ui-store.ts`).
 
 **What it does not do.** The engine says *that* a sacrifice works and shows *how* (the lines); it does not say
-*why* in terms of ideas — an attack on the king, a pin, a passed pawn — and the card says so in its footnote.
-The sentences stop where the data stops. Material is counted 1-3-3-5-9, and the lines are only as deep as the
-review's search was, so a verdict such as "compensation in the position" is the engine's, at that depth.
+*why* in terms of ideas — an attack on the king, a pin, a passed pawn — so the card does not try. Material is
+counted 1-3-3-5-9, and the lines are only as deep as the review's search was.
 
 | What | Where |
 |---|---|
-| Facts, sentences and lines (pure, no UI) | `lib/analysis/explain-move.ts` |
+| Facts and lines (pure, no UI) | `lib/analysis/explain-move.ts` |
 | Engine lines as variations | `lib/chess/variation.ts` (`startEngineLine`, `variationExitPly`), `lib/chess/game-store.ts` (`openEngineLine`) |
 | The card | `components/board/why-panel.tsx` (placed in `review-panel.tsx`) |
 | Engine mode of the what-if panel and the coach card | `what-if-panel.tsx`, `coach-card.tsx` |
 | Auto-play that starts (rather than toggles) | `startPlayback()` in `lib/chess/playback.ts` |
 
-**How it is checked.** `explain-move.test.ts` (24 tests) runs on real positions of the Opera Game — the queen
+**How it is checked.** `explain-move.test.ts` (22 tests) runs on real positions of the Opera Game — the queen
 sacrifice 16. Qb8+, the rook sacrifice 13. Rxd7 with its net-cost, regained and positional-compensation cases,
 the mating 17. Rd8# as a Great move, and a colour-mirrored version — plus 7 tests for engine variations and 8
 for the store. Twelve deliberate breakages of `explain-move.ts` and six of the variation/store code were each

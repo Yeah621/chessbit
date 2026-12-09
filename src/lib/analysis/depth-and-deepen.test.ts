@@ -147,14 +147,26 @@ test("a DECIDED endgame ply is skipped — completely won or completely lost, an
 test("a ply already searched at the target depth is never picked again", () => {
   const deep = fakeMove({
     classification: "blunder",
+    evalBefore: { fen: MIDDLEGAME_FEN, depth: 24, lines: [] },
     evalAfter: { fen: MIDDLEGAME_FEN, depth: 24, lines: [] },
   });
   assert.deepEqual(selectDeepenTargets([deep], 24), []);
   assert.deepEqual(selectDeepenTargets([deep], 25), [0], "but it is below a deeper target");
 });
 
+test("a ply is only 'already deep' when BOTH of its evaluations are", () => {
+  // A neighbour of a re-searched ply holds the deeper reading on one side only.
+  const uneven = fakeMove({
+    classification: "mistake",
+    evalBefore: { fen: MIDDLEGAME_FEN, depth: 12, lines: [] },
+    evalAfter: { fen: MIDDLEGAME_FEN, depth: 24, lines: [] },
+  });
+  assert.deepEqual(selectDeepenTargets([uneven], 24), [0]);
+});
+
 test("onlyCritical=false picks every ply still below the depth, and holes are skipped", () => {
-  const moves = [fakeMove(), undefined, fakeMove({ evalAfter: { fen: MIDDLEGAME_FEN, depth: 30, lines: [] } })];
+  const deepEval = { fen: MIDDLEGAME_FEN, depth: 30, lines: [] };
+  const moves = [fakeMove(), undefined, fakeMove({ evalBefore: deepEval, evalAfter: deepEval })];
   assert.deepEqual(selectDeepenTargets(moves, 18, false), [0]);
 });
 

@@ -1,17 +1,35 @@
 /**
- * Light / dark theme: the <html> element carries `data-theme` (and `.dark`
- * for Tailwind's variant), the choice is remembered in localStorage, and the
- * browser's address-bar color follows it — including when the person picked
- * a theme that differs from the system's.
+ * Neo / light / dark theme: the <html> element carries `data-theme` (and `.dark`
+ * for Tailwind's variant, only in the dark theme), the choice is remembered in
+ * localStorage, and the browser's address-bar color follows it — including when
+ * the person picked a theme that differs from the system's.
+ *
+ * "neo" (Neo-Brutalism Soft: ink black, white, pink and mint green) is the
+ * default. To make another theme the default, change DEFAULT_THEME below and
+ * the matching `data-theme` / fallback in app/layout.tsx.
  */
 
-export type Theme = "light" | "dark";
+export type Theme = "neo" | "light" | "dark";
 
+export const THEMES: readonly Theme[] = ["neo", "light", "dark"];
+export const DEFAULT_THEME: Theme = "neo";
 export const THEME_STORAGE_KEY = "chess-analysis-theme";
-const THEME_COLOR: Record<Theme, string> = { light: "#eceff4", dark: "#101319" };
+export const THEME_COLOR: Record<Theme, string> = { neo: "#fff4f9", light: "#eceff4", dark: "#101319" };
+
+export const THEME_LABEL: Record<Theme, string> = { neo: "Neo", light: "Terang", dark: "Gelap" };
+
+export function isTheme(value: unknown): value is Theme {
+  return value === "neo" || value === "light" || value === "dark";
+}
 
 export function currentTheme(): Theme {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  const value = document.documentElement.getAttribute("data-theme");
+  return isTheme(value) ? value : DEFAULT_THEME;
+}
+
+/** The theme a click on the header button moves to: Neo → Terang → Gelap → Neo. */
+export function nextTheme(theme: Theme): Theme {
+  return THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
 }
 
 /**

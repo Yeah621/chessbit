@@ -7,14 +7,14 @@ import { materialBalance } from "./material";
 import { lineWhiteWinPercent, winPercentFor } from "./win-percent";
 
 /**
- * "Why is this move brilliant?" — in words, from what the engine already said.
+ * "Why is this move brilliant?" — what the engine already said, as facts and
+ * as lines to play out.
  *
  * Chess.com's Game Review only STAMPS a move (Brilliant, Great, ...); the
  * reason is a paid coach feature there, and Lichess has no such label at all.
  * Neither engine writes the reason down, so none can be copied: what this file
- * does is read the reason OFF the review's own data. Every figure and every
- * sentence below is derived from three things that the review already stored
- * for the move:
+ * does is read the facts OFF the review's own data. Everything below is derived
+ * from three things that the review already stored for the move:
  *
  *  - the engine's lines for the position BEFORE it (MultiPV: the best move and
  *    the runner-up), which say what the alternatives were worth;
@@ -24,12 +24,10 @@ import { lineWhiteWinPercent, winPercentFor } from "./win-percent";
  *  - the win% the classifier measured.
  *
  * Replaying those lines with chess.js (never guessing at moves) gives the
- * facts; the sentences only put the facts into words. The engine does not say
- * WHY a sacrifice works (an attack, a pin, a passed pawn) — it says that it
- * does, and shows how. The explanation says exactly that and no more.
- *
- * Each line used for a statement is also returned as moves that can be played
- * out on the board (see ExplainedLine), so a claim can be checked by looking.
+ * facts. No sentences are written from them: the engine does not say WHY a
+ * sacrifice works (an attack, a pin, a passed pawn), only that it does and how,
+ * so each line is returned as moves that can be played out on the board (see
+ * ExplainedLine) and the person judges it by looking.
  */
 
 /** The labels that get an explanation. */
@@ -105,10 +103,6 @@ export interface ExplanationFacts {
 
 export interface MoveExplanation {
   classification: "brilliant" | "great";
-  /** One sentence naming what the move did. */
-  headline: string;
-  /** The reasons, most telling first. */
-  points: string[];
   /** Lines to play out on the board to see the reasons for oneself. */
   lines: ExplainedLine[];
   facts: ExplanationFacts;
@@ -117,18 +111,6 @@ export interface MoveExplanation {
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
-
-const SIDE_NAME = { w: "Putih", b: "Hitam" } as const;
-
-/** Indonesian piece names, matching the promotion picker ("Vezir" for the queen). */
-const PIECE_NAME: Record<PieceType, string> = {
-  p: "pion",
-  n: "kuda",
-  b: "gajah",
-  r: "benteng",
-  q: "vezir",
-  k: "raja",
-};
 
 function valueOf(type: string | undefined): number {
   return type !== undefined && type in PIECE_VALUE ? PIECE_VALUE[type as PieceType] : 0;
@@ -204,27 +186,6 @@ function victimSquare(entry: MoveListEntry, fenBeforeCapture: string): string {
     return entry.to;
   }
   return `${entry.to[0]}${entry.from[1]}`;
-}
-
-/**
- * An engine score in words — who is ahead and by how much — for either side.
- * Bands in pawns: under 0.25 level, then slightly better, better, winning (2
- * to 4) and decisively winning.
- */
-export function describeEvaluation(line: EngineLine): string {
-  const terminal = line.terminal;
-  if (terminal) {
-    return terminal.kind === "stalemate" ? "pat (remis)" : `${SIDE_NAME[terminal.winner]} menang dengan skakmat`;
-  }
-  if (line.mate !== null && line.mate !== 0) {
-    return `${SIDE_NAME[line.mate > 0 ? "w" : "b"]} punya skakmat paksa (${formatLineEval(line)})`;
-  }
-  const cp = line.cp ?? 0;
-  const size = Math.abs(cp);
-  const score = formatLineEval(line);
-  if (size < 25) return `seimbang (${score})`;
-  const degree = size < 75 ? "sedikit lebih baik" : size < 200 ? "lebih baik" : size < 400 ? "unggul" : "unggul telak";
-  return `${SIDE_NAME[cp > 0 ? "w" : "b"]} ${degree} (${score})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -311,103 +272,6 @@ function findAlternative(move: AnalyzedMove, fenBefore: string): { alternative: 
 }
 
 // ---------------------------------------------------------------------------
-// The words
-// ---------------------------------------------------------------------------
-
-const pct = (value: number) => `${Math.round(value)}%`;
-
-function headlineFor(
-  classification: "brilliant" | "great",
-  mover: string,
-  facts: ExplanationFacts,
-  afterLine: EngineLine | null
-): string {
-  const { sacrifice, material, checkmate, mateIn, alternative } = facts;
-
-  if (checkmate) return `${mover} menemukan langkah yang langsung menuntaskan partai dengan skakmat.`;
-
-  if (classification === "brilliant") {
-    if (!sacrifice) return `${mover} menemukan pengorbanan yang tepat.`;
-    const gave = `${mover} mengorbankan ${PIECE_NAME[sacrifice.piece]}`;
-    if (mateIn !== null) return `${gave}, dan mesin melihat skakmat paksa sesudahnya.`;
-    if (material.regainedBy) return `${gave}, lalu materi kembali impas — posisi tetap kuat.`;
-    return afterLine
-      ? `${gave} dengan kompensasi posisi: mesin menilai ${describeEvaluation(afterLine)}.`
-      : `${gave} dengan kompensasi posisi.`;
-  }
-
-  if (mateIn !== null) return `${mover} menemukan langkah yang membuka jalan ke skakmat paksa.`;
-  if (alternative?.kind === "runner-up") {
-    return `Langkah kritis: alternatif terbaik berikutnya menurunkan peluang menang ${mover} sebesar ${Math.round(alternative.gap)} poin.`;
-  }
-  return `${mover} menemukan langkah kritis.`;
-}
-
-function pointsFor(args: {
-  move: AnalyzedMove;
-  mover: string;
-  opponent: string;
-  facts: ExplanationFacts;
-  beforeLine: EngineLine | null;
-  afterLine: EngineLine | null;
-  alternativeLine: EngineLine | null;
-}): string[] {
-  const { move, mover, opponent, facts, beforeLine, afterLine, alternativeLine } = args;
-  const { sacrifice, material, checkmate, mateIn, alternative } = facts;
-  const points: string[] = [];
-
-  if (checkmate) {
-    points.push("Langkah ini sendiri memberi skakmat — tidak ada balasan bagi lawan.");
-  }
-
-  if (sacrifice) {
-    const piece = PIECE_NAME[sacrifice.piece];
-    let text = `${mover} menaruh ${piece} di ${sacrifice.square} untuk dimakan: balasan terbaik ${opponent}, ${sacrifice.replySan}, mengambilnya (nilai ${sacrifice.value}).`;
-    if (sacrifice.traded > 0 && sacrifice.net > 0) {
-      text += ` Langkah ini sendiri baru mengambil bidak senilai ${sacrifice.traded}, jadi harga bersihnya ${sacrifice.net}.`;
-    }
-    points.push(text);
-
-    if (material.deficit > 0) {
-      points.push(
-        mateIn !== null
-          ? `Dalam garis mesin ${mover} tertinggal ${material.deficit} poin materi — tetapi garis itu berujung skakmat paksa (dalam ${mateIn} langkah lagi), jadi materi tidak lagi menentukan.`
-          : material.regainedBy
-            ? `Dalam garis mesin ${mover} sempat tertinggal ${material.deficit} poin materi, lalu menyamakannya lewat ${material.regainedBy}.`
-            : `Sampai akhir garis mesin (${material.plies} langkah) ${mover} tetap tertinggal ${material.deficit} poin materi, tetapi mesin masih menilai posisinya ${afterLine ? describeEvaluation(afterLine) : "baik"} — kompensasinya ada di posisi, bukan di materi.`
-      );
-    }
-  }
-
-  // A mate without a sacrifice to explain (a Great move): the sacrifice's own bullet above already carries it.
-  if (mateIn !== null && !checkmate && !(sacrifice && material.deficit > 0)) {
-    points.push(
-      `Mesin melihat skakmat paksa untuk ${mover} setelah langkah ini (dalam ${mateIn} langkah lagi) — putar garisnya untuk melihat jalannya.`
-    );
-  }
-
-  if (alternative) {
-    if (alternative.kind === "runner-up") {
-      const otherEval = alternativeLine ? ` menurut mesin: ${describeEvaluation(alternativeLine)} —` : ":";
-      points.push(
-        `Tanpa langkah ini, pilihan terbaik berikutnya (${alternative.san})${otherEval} peluang menang ${mover} ${pct(alternative.winPercent)}, bukan ${pct(move.winPercentBefore)} (selisih ${Math.round(alternative.gap)} poin).`
-      );
-    } else {
-      const otherScore = alternativeLine ? ` (${formatLineEval(alternativeLine)})` : "";
-      points.push(
-        `Pilihan pertama mesin sebenarnya ${alternative.san}${otherScore}, tetapi langkah ini hampir sama baiknya: selisih peluang menang hanya ${Math.round(alternative.gap)} poin.`
-      );
-    }
-  }
-
-  if (beforeLine && afterLine) {
-    points.push(`Evaluasi mesin: sebelum langkah ${describeEvaluation(beforeLine)}; sesudahnya ${describeEvaluation(afterLine)}.`);
-  }
-
-  return points;
-}
-
-// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
@@ -436,12 +300,8 @@ export function explainMove(move: AnalyzedMove, fenBefore: string, plyIndex: num
   const classification = move.classification;
   if (classification !== "brilliant" && classification !== "great") return null;
 
-  const mover = SIDE_NAME[move.color];
-  const opponent = SIDE_NAME[move.color === "w" ? "b" : "w"];
-
   const afterBest = lineAt(move.evalAfter, 1);
   const afterSecond = lineAt(move.evalAfter, 2);
-  const beforeBest = lineAt(move.evalBefore, 1);
 
   // What follows the move: the engine's best line, played out from the position after it.
   const reply = afterBest && !afterBest.terminal ? playLine(move.fen, afterBest.pv) : [];
@@ -517,16 +377,6 @@ export function explainMove(move: AnalyzedMove, fenBefore: string, plyIndex: num
 
   return {
     classification,
-    headline: headlineFor(classification, mover, facts, afterBest),
-    points: pointsFor({
-      move,
-      mover,
-      opponent,
-      facts,
-      beforeLine: beforeBest,
-      afterLine: afterBest,
-      alternativeLine: found?.line ?? null,
-    }),
     lines,
     facts,
   };
