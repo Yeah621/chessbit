@@ -82,6 +82,10 @@ function better(a, b) {
 
 /** The `.wasm` a build's script loads: the filename written inside it, found next to it or anywhere in the package. */
 function wasmFor(jsFile, allFiles) {
+  // Stockfish 19.0.1 loads "<its own script name>.wasm" (it swaps .js for .wasm),
+  // so the sibling with the same stem is the right file. Check that first.
+  const sibling = jsFile.replace(/\.js$/i, ".wasm");
+  if (existsSync(sibling)) return sibling;
   try {
     const ref = readFileSync(jsFile, "utf8").match(/[\w.-]+\.wasm/);
     if (ref) {
