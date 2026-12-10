@@ -51,21 +51,28 @@ the board.
 
 ## Neo theme (Neo-Brutalism Soft)
 
-A third theme, **Neo**, sits next to Terang and Gelap: ink-black strokes, white panels, bubblegum
-pink and mint green, hard offset shadows on soft round corners. It is the default theme. The header
-button cycles Neo → Terang → Gelap, and *Pengaturan tampilan → Tema* picks one directly.
+Two styles, each in light and dark: **Neo** (the default) and **Klasik** (the original look), stored
+as `neo`, `neo-dark`, `light` and `dark`. Neo is bubblegum pink and mint green with hard offset
+shadows on soft round corners — ink strokes on white panels in light, cream strokes and pink shadows
+on aubergine panels in dark (**Neo Gelap**).
 
-- All Neo styling is one block at the end of `src/app/globals.css` (`:root[data-theme="neo"]`),
-  driven by the `--nb-*` variables, so Terang and Gelap render exactly as before.
-- Default theme: `DEFAULT_THEME` in `src/lib/theme.ts`, plus `data-theme` on `<html>` in
-  `src/app/layout.tsx`. Set both to `"light"` or `"dark"` to start there instead.
-- The board follows the theme by default (new palette "Ikuti tema": classic green in Terang/Gelap,
-  pink in Neo). "Pink" and "Mint" are also selectable under *Warna papan*. A saved "Hijau" from the
-  old default is migrated to "Ikuti tema" once (`version: 1` in `lib/chess/board-ui-store.ts`).
+- The header button flips light ↔ dark inside the current style (Neo ↔ Neo Gelap, Terang ↔ Gelap).
+  *Pengaturan tampilan → Tema* switches Neo ↔ Klasik and *Mode* switches Terang ↔ Gelap; each keeps
+  the other as it was.
+- With nothing saved, Neo follows the system: `neo` on a light system, `neo-dark` on a dark one. A
+  theme saved in the browser wins, so if you used the app before, press the header theme button once.
+- All Neo styling is one block at the end of `src/app/globals.css`, written once for both modes
+  (`:root[data-theme^="neo"]`). Only the token blocks at its top differ per mode (`--nb-line`,
+  `--nb-shadow`, `--nb-paper`, `--nb-pink-50…200`, …), so a color is changed in one place. Klasik
+  renders exactly as before.
+- Default theme: `DEFAULT_THEME` in `src/lib/theme.ts` (also used for `data-theme` on `<html>` and
+  for the dark counterpart in the init script). Set it to `"light"` to start in Klasik instead.
+- The board follows the theme by default (palette "Ikuti tema": classic green in Klasik, pink in Neo,
+  a touch softer in Neo Gelap). "Pink" and "Mint" are also selectable under *Warna papan*. A saved
+  "Hijau" from the old default is migrated to "Ikuti tema" once (`version: 1` in
+  `lib/chess/board-ui-store.ts`).
 - The last move gets an outline in Neo (`--last-ring`); the destination square uses the move's
   classification color at `--last-to-mix` strength.
-- A theme saved in the browser wins over the default, so if you used the app before, press the
-  header theme button once to see Neo.
 
 ## What changed after "when a brilliant move shows up, can there be a 'what if' that shows why the engine calls it brilliant?"
 
@@ -821,8 +828,8 @@ full light theme, an indigo/violet accent, and Fraunces (display) + Inter
 
 Next.js 15 (App Router) + TypeScript · Tailwind CSS 4 · chess.js ·
 react-chessboard (Clariity, v5) · Stockfish WASM via a Web Worker
-(`stockfish` npm package, nmrugg/Stockfish.js — the lite, single-threaded
-build) · Zustand · Recharts (eval graph) · Framer Motion · Radix
+(`stockfish` npm package, nmrugg/Stockfish.js — Stockfish 19, lite or full,
+single- or multi-threaded, your choice in the settings menu) · Zustand · Recharts (eval graph) · Framer Motion · Radix
 (Dialog, Tabs, Tooltip, Label, Slot) primitives styled directly, no
 external UI kit.
 
@@ -838,14 +845,41 @@ npm run dev     # http://localhost:3000
 ```
 
 `npm install` triggers `scripts/copy-stockfish.mjs` (a postinstall hook),
-which finds the Stockfish lite/single-threaded build inside
-`node_modules/stockfish` and copies it (plus its `.wasm`) into
-`public/engine/`, along with a small manifest so the app knows which
-filenames to load — the package ships them with a content hash baked in,
-which changes across versions. If that script ever warns that it
+which finds the Stockfish 19 builds inside `node_modules/stockfish` and
+copies each one (plus its `.wasm`) into `public/engine/`, along with a small
+manifest so the app knows which filenames to load (the package may bake a
+content hash into them, which changes across versions). If that script ever warns that it
 couldn't find a match (an npm package layout change), `public/engine/`
 will be empty and analysis will fail to start; the warning it prints
 explains what to check.
+
+## Engine choice (Lite / Penuh, Single / Multi)
+
+*Pengaturan tampilan → Mesin analisis* has two switches, saved in the browser:
+
+| | Single | Multi |
+|---|---|---|
+| **Lite** (default) | `stockfish-19-lite-single` — about 1.7 MB, runs everywhere | `stockfish-19-lite` — about 1.6 MB, several cores |
+| **Penuh** | `stockfish-19-single` — about 94 MB, much stronger network, slower per position | `stockfish-19` — about 94 MB, strongest and fastest |
+
+(Sizes from the package's README.) The menu shows which build is actually running. A change applies the
+next time an engine starts, so the menu offers "Terapkan (muat ulang)".
+
+- **Multi needs a cross-origin-isolated page** (`SharedArrayBuffer`). `next.config.mjs` now sends
+  `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every
+  page. Check `crossOriginIsolated` in the browser console. Anything the page loads from another site
+  must then allow it; this app only loads its own files and CORS `fetch`es, which is fine. If you add
+  cross-origin images or scripts and they break, host them yourself or start with
+  `CHESSLENS_NO_ISOLATION=1` (headers off, Multi unavailable).
+- **It never leaves you without an engine.** If Multi is chosen but the page is not isolated (or the
+  device has 1–2 cores), the same strength runs Single; if a chosen build is missing or fails to load,
+  Lite single starts. The menu says which and why. Multi uses all cores but one (at most 8) as the UCI
+  `Threads` option.
+- `npm install` stages all four builds (about 190 MB of Full ones in `public/engine/`, which is
+  git-ignored). `STOCKFISH_BUILDS=lite npm install` stages only the two Lite builds.
+- Logic: `src/lib/engine/engine-build.ts` (unit-tested), the choice: `engine-settings-store.ts`, the boot:
+  `stockfish-client.ts`. The analysis numbers shift with the engine: Penuh at the same depth is a better
+  opinion than Lite, so labels can differ between the two on close calls.
 
 ## Piece set
 

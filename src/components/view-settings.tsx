@@ -12,7 +12,31 @@ import {
   useBoardUiStore,
 } from "@/lib/chess/board-ui-store";
 import { pieceSrc } from "@/lib/chess/pieces";
-import { applyTheme, currentTheme, THEMES, THEME_LABEL, type Theme } from "@/lib/theme";
+import { ENGINE_LABEL, FALLBACK_NOTE, type EngineStrength, type EngineThreading } from "@/lib/engine/engine-build";
+import { useEngineSettings } from "@/lib/engine/engine-settings-store";
+import {
+  applyTheme,
+  currentTheme,
+  makeTheme,
+  MODE_LABEL,
+  STYLE_LABEL,
+  themeMode,
+  themeStyle,
+  type Theme,
+  type ThemeMode,
+  type ThemeStyle,
+} from "@/lib/theme";
+
+const STYLES: readonly ThemeStyle[] = ["neo", "classic"];
+const MODES: readonly ThemeMode[] = ["light", "dark"];
+const STRENGTHS: ReadonlyArray<{ id: EngineStrength; label: string }> = [
+  { id: "lite", label: "Lite" },
+  { id: "full", label: "Penuh" },
+];
+const THREADINGS: ReadonlyArray<{ id: EngineThreading; label: string }> = [
+  { id: "single", label: "Single" },
+  { id: "multi", label: "Multi" },
+];
 
 /**
  * The "Pengaturan tampilan" button and its popover: piece set, board colors,
@@ -44,6 +68,14 @@ export function ViewSettings() {
   const setShowEngineArrows = useBoardUiStore((s) => s.setShowEngineArrows);
   const setEngineLines = useBoardUiStore((s) => s.setEngineLines);
 
+  const strength = useEngineSettings((s) => s.strength);
+  const threading = useEngineSettings((s) => s.threading);
+  const active = useEngineSettings((s) => s.active);
+  const setStrength = useEngineSettings((s) => s.setStrength);
+  const setThreading = useEngineSettings((s) => s.setThreading);
+  // The choice only takes effect when an engine boots, so a change made while one is running waits for a reload.
+  const pendingReload = active !== null && active.requested !== `${strength}-${threading}`;
+
   useEffect(() => {
     if (!open) return;
     setTheme(currentTheme());
@@ -61,6 +93,11 @@ export function ViewSettings() {
     };
   }, [open]);
 
+  function pickTheme(next: Theme) {
+    applyTheme(next);
+    setTheme(next);
+  }
+
   return (
     <span ref={rootRef} style={{ display: "contents" }}>
       <button
@@ -77,20 +114,25 @@ export function ViewSettings() {
       <div className={`settings-pop${open ? " open" : ""}`} role="group" aria-label="Pengaturan tampilan">
         <h5>Tema</h5>
         <div className="segmented" role="group" aria-label="Tema">
-          {THEMES.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={theme === id ? "on" : undefined}
-              aria-pressed={theme === id}
-              onClick={() => {
-                applyTheme(id);
-                setTheme(id);
-              }}
-            >
-              {THEME_LABEL[id]}
-            </button>
-          ))}
+          {STYLES.map((id) => {
+            const on = theme !== null && themeStyle(theme) === id;
+            return (
+              <button key={id} type="button" className={on ? "on" : undefined} aria-pressed={on} onClick={() => pickTheme(makeTheme(id, themeMode(theme ?? currentTheme())))}>
+                {STYLE_LABEL[id]}
+              </button>
+            );
+          })}
+        </div>
+        <h5>Mode</h5>
+        <div className="segmented" role="group" aria-label="Mode">
+          {MODES.map((id) => {
+            const on = theme !== null && themeMode(theme) === id;
+            return (
+              <button key={id} type="button" className={on ? "on" : undefined} aria-pressed={on} onClick={() => pickTheme(makeTheme(themeStyle(theme ?? currentTheme()), id))}>
+                {MODE_LABEL[id]}
+              </button>
+            );
+          })}
         </div>
         <h5>Set bidak</h5>
         <div className="piece-grid">
@@ -164,6 +206,39 @@ export function ViewSettings() {
             </button>
           ))}
         </div>
+        <h5 style={{ marginTop: 12 }}>Mesin analisis</h5>
+        <div className="segmented" role="group" aria-label="Kekuatan mesin">
+          {STRENGTHS.map(({ id, label }) => (
+            <button key={id} type="button" className={strength === id ? "on" : undefined} aria-pressed={strength === id} onClick={() => setStrength(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="segmented" role="group" aria-label="Thread mesin">
+          {THREADINGS.map(({ id, label }) => (
+            <button key={id} type="button" className={threading === id ? "on" : undefined} aria-pressed={threading === id} onClick={() => setThreading(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="settings-note">
+          {strength === "full"
+            ? "Penuh: jaringan neural besar (±94 MB, diunduh sekali). Jauh lebih kuat, tapi lebih berat."
+            : "Lite: ±1,7 MB, cepat dimuat, lebih lemah."}{" "}
+          {threading === "multi" ? "Multi memakai beberapa core dan butuh halaman terisolasi." : "Single jalan di semua browser."}
+        </p>
+        {active !== null && (
+          <p className="settings-note" aria-live="polite">
+            Aktif: <b>{ENGINE_LABEL[active.key]}</b>
+            {active.threads > 1 ? ` · ${active.threads} thread` : ""}
+            {active.fallback !== null && !pendingReload ? ` — ${FALLBACK_NOTE[active.fallback]}` : ""}
+          </p>
+        )}
+        {pendingReload && (
+          <button type="button" className="pill-btn" onClick={() => window.location.reload()}>
+            Terapkan (muat ulang)
+          </button>
+        )}
       </div>
     </span>
   );

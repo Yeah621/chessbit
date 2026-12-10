@@ -13,6 +13,7 @@ import { VariationEngineHost } from "./board/variation-engine";
 import { ImportModal } from "./import-modal";
 import { Toast } from "./toast";
 import { useBoardUiStore } from "@/lib/chess/board-ui-store";
+import { useEngineSettings } from "@/lib/engine/engine-settings-store";
 import { useGameStore } from "@/lib/chess/game-store";
 import { useAutoplay } from "@/lib/chess/playback";
 import { useMoveSound } from "@/lib/chess/use-move-sound";
@@ -39,6 +40,7 @@ export function AnalysisWorkspace() {
   // the browser's address-bar color is matched to the theme on screen.
   useEffect(() => {
     void useBoardUiStore.persist.rehydrate();
+    void useEngineSettings.persist.rehydrate();
     syncThemeColor(currentTheme());
   }, []);
 

@@ -2,14 +2,28 @@
 // scripts/copy-stockfish.mjs
 //
 // The `stockfish` npm package (nmrugg/Stockfish.js — the same build Chess.com
-// uses) ships its compiled engine with a content hash baked into the
-// filename, e.g. `stockfish-19-lite-single-a1b2c3d.js` alongside a matching
-// `.wasm`. The `.js` file has that exact `.wasm` filename hardcoded inside it
-// for loading the binary, so we must copy both AS-IS (never rename them) and
-// instead tell the client which filename to open, via a small manifest.
+// uses) ships several builds of Stockfish 19:
 //
-// This means the app never hardcodes a Stockfish filename or version number
-// anywhere — it keeps working across `npm install` upgrades untouched.
+//   stockfish-19-lite-single.js   Lite,  single-threaded  (~1.7 MB, needs nothing special)
+//   stockfish-19-lite.js          Lite,  multi-threaded   (~1.6 MB, needs cross-origin isolation)
+//   stockfish-19-single.js        Full,  single-threaded  (~94 MB)
+//   stockfish-19.js               Full,  multi-threaded   (~94 MB, needs cross-origin isolation)
+//   stockfish-19-asm.js           asm.js fallback, slow — never used here
+//
+// Every one of them is staged in public/engine/ and listed in manifest.json,
+// so the person can pick Lite or Penuh and Single or Multi in the settings
+// menu (see src/lib/engine/engine-build.ts, which also falls back to the
+// nearest build that works). The `.js` file has its `.wasm` filename hardcoded
+// inside it, so both are copied AS-IS (never renamed) and the manifest tells
+// the client which filename to open. File names may carry a content hash in
+// other versions of the package; nothing here depends on an exact name.
+//
+// manifest.json:
+//   { "worker": <lite-single js>, "wasm": <lite-single wasm>,      // kept for older clients
+//     "builds": { "lite-single": { "worker", "wasm" }, "lite-multi": {...}, "full-single": {...}, "full-multi": {...} } }
+//
+// Set STOCKFISH_BUILDS=lite to stage only the two Lite builds and skip the
+// ~190 MB of Full ones (the settings menu then falls back to Lite).
 //
 // Runs automatically via the "postinstall" script in package.json.
 
@@ -22,13 +36,14 @@ import {
   writeFileSync,
   statSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..");
 const pkgDir = join(repoRoot, "node_modules", "stockfish");
 const outDir = join(repoRoot, "public", "engine");
+const onlyLite = (process.env.STOCKFISH_BUILDS ?? "").toLowerCase() === "lite";
 
 /** Recursively list every file under `dir`. */
 function walk(dir, out = []) {
@@ -46,86 +61,112 @@ function walk(dir, out = []) {
 }
 
 /**
- * Pick the best-matching build for a given extension. We want the "lite,
- * single-threaded" flavor: it needs no cross-origin-isolation headers (unlike
- * the multi-threaded build, which requires SharedArrayBuffer + COOP/COEP) and
- * loads fast, which matches the brief's "start with lite single-threaded".
+ * Which build a file is, from its name alone: "lite-single", "lite-multi",
+ * "full-single" or "full-multi"; null for anything that is not a usable
+ * engine script (the asm.js fallback, chunk files, helper scripts).
  */
-function pickBest(candidates, ext) {
-  const files = candidates.filter((f) => f.toLowerCase().endsWith(ext));
-  const scored = files.map((f) => {
-    const name = f.toLowerCase();
-    let score = 0;
-    if (name.includes("lite")) score += 2;
-    if (name.includes("single")) score += 2;
-    if (name.includes("asm")) score -= 5; // last-resort non-WASM fallback
-    if (name.includes("part-")) score -= 5; // chunked multi-threaded wasm
-    return { f, score };
-  });
-  scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.f ?? null;
+function classify(file) {
+  const name = basename(file).toLowerCase();
+  if (!/^stockfish-\d[\w.-]*\.js$/.test(name)) return null; // "stockfish-19…": a versioned build, not a stray stockfish.js
+  if (name.includes("asm") || name.includes("part-") || name.includes("worker")) return null;
+  const strength = name.includes("lite") ? "lite" : "full";
+  const threading = name.includes("single") ? "single" : "multi";
+  return `${strength}-${threading}`;
 }
 
-if (!existsSync(pkgDir)) {
-  console.warn(
-    "[copy-stockfish] node_modules/stockfish was not found, so no engine " +
-      "files were staged into public/engine. This is expected if `npm " +
-      "install` ran without network access. Run `npm install` again with " +
-      "network access, which re-triggers this script."
-  );
-  process.exit(0);
+/** Of several files for the same build, prefer one in bin/ and the shortest path. */
+function better(a, b) {
+  const inBin = (f) => (f.split(/[\\/]/).includes("bin") ? 0 : 1);
+  return inBin(a) - inBin(b) || a.length - b.length;
 }
 
-const allFiles = walk(pkgDir);
-const bestJs = pickBest(allFiles, ".js");
-
-if (!bestJs) {
-  console.warn(
-    "[copy-stockfish] Found node_modules/stockfish but no .js build inside " +
-      "it — the package layout may have changed. Check node_modules/stockfish " +
-      "manually and update this script's search if needed."
-  );
-  process.exit(0);
-}
-
-// The .js build has its .wasm filename hardcoded inside it, so the most
-// reliable way to find its actual pair is to read that reference out of the
-// source directly, rather than scoring .wasm candidates independently (which
-// could in principle pick a same-scored file from a different build).
-let bestWasm = null;
-try {
-  const jsSource = readFileSync(bestJs, "utf8");
-  const wasmRef = jsSource.match(/[\w.-]+\.wasm/);
-  if (wasmRef) {
-    bestWasm = allFiles.find((f) => f.split(/[\\/]/).pop() === wasmRef[0]) ?? null;
+/** The `.wasm` a build's script loads: the filename written inside it, found next to it or anywhere in the package. */
+function wasmFor(jsFile, allFiles) {
+  try {
+    const ref = readFileSync(jsFile, "utf8").match(/[\w.-]+\.wasm/);
+    if (ref) {
+      const sameDir = join(dirname(jsFile), ref[0]);
+      if (existsSync(sameDir)) return sameDir;
+      return allFiles.find((f) => basename(f) === ref[0]) ?? null;
+    }
+  } catch {
+    // Fall through: no wasm found for this build.
   }
-} catch {
-  // Fall through to the independent-scoring fallback below.
-}
-if (!bestWasm) {
-  bestWasm = pickBest(allFiles, ".wasm");
+  return null;
 }
 
-mkdirSync(outDir, { recursive: true });
+/** Chunk files of a split wasm that sit next to a build ("<stem>…part-N…"), if the package splits it. */
+function partsFor(jsFile, allFiles) {
+  const stem = basename(jsFile).replace(/\.js$/i, "");
+  const dir = dirname(jsFile);
+  return allFiles.filter((f) => dirname(f) === dir && basename(f).startsWith(stem) && basename(f).includes("part-"));
+}
 
-const jsName = bestJs.split(/[\\/]/).pop();
-copyFileSync(bestJs, join(outDir, jsName));
-console.log(`[copy-stockfish] Copied ${jsName} -> public/engine/`);
+function main() {
+  if (!existsSync(pkgDir)) {
+    console.warn(
+      "[copy-stockfish] node_modules/stockfish was not found, so no engine " +
+        "files were staged into public/engine. This is expected if `npm " +
+        "install` ran without network access. Run `npm install` again with " +
+        "network access, which re-triggers this script."
+    );
+    return;
+  }
 
-let wasmName = null;
-if (bestWasm) {
-  wasmName = bestWasm.split(/[\\/]/).pop();
-  copyFileSync(bestWasm, join(outDir, wasmName));
-  console.log(`[copy-stockfish] Copied ${wasmName} -> public/engine/`);
-} else {
-  console.warn(
-    "[copy-stockfish] No matching .wasm file found alongside the .js build " +
-      "— the engine will not be able to start."
+  const allFiles = walk(pkgDir);
+  const chosen = {};
+  for (const f of allFiles) {
+    const key = classify(f);
+    if (key === null) continue;
+    if (onlyLite && key.startsWith("full")) continue;
+    if (!chosen[key] || better(f, chosen[key]) < 0) chosen[key] = f;
+  }
+
+  if (Object.keys(chosen).length === 0) {
+    console.warn(
+      "[copy-stockfish] Found node_modules/stockfish but no engine build " +
+        "inside it — the package layout may have changed. Check " +
+        "node_modules/stockfish manually and update classify() in this script."
+    );
+    return;
+  }
+
+  mkdirSync(outDir, { recursive: true });
+  const copied = new Set();
+  const copy = (file) => {
+    const name = basename(file);
+    if (copied.has(name)) return name;
+    copyFileSync(file, join(outDir, name));
+    copied.add(name);
+    console.log(`[copy-stockfish] Copied ${name} -> public/engine/`);
+    return name;
+  };
+
+  const builds = {};
+  for (const key of ["lite-single", "lite-multi", "full-single", "full-multi"]) {
+    const js = chosen[key];
+    if (!js) continue;
+    const wasm = wasmFor(js, allFiles);
+    if (!wasm) {
+      console.warn(`[copy-stockfish] ${basename(js)} has no matching .wasm next to it — skipping the ${key} build.`);
+      continue;
+    }
+    builds[key] = { worker: copy(js), wasm: copy(wasm) };
+    for (const part of partsFor(js, allFiles)) copy(part);
+  }
+
+  // Older clients read worker/wasm at the top level: the Lite single build,
+  // or the nearest one if that is missing.
+  const legacy = builds["lite-single"] ?? builds["full-single"] ?? Object.values(builds)[0] ?? null;
+  if (!legacy) {
+    console.warn("[copy-stockfish] No complete build (script + .wasm) was found — the engine will not be able to start.");
+  }
+
+  writeFileSync(
+    join(outDir, "manifest.json"),
+    JSON.stringify({ worker: legacy?.worker ?? null, wasm: legacy?.wasm ?? null, builds }, null, 2) + "\n"
   );
+  console.log(`[copy-stockfish] Wrote public/engine/manifest.json (${Object.keys(builds).join(", ") || "no builds"})`);
 }
 
-writeFileSync(
-  join(outDir, "manifest.json"),
-  JSON.stringify({ worker: jsName, wasm: wasmName }, null, 2) + "\n"
-);
-console.log("[copy-stockfish] Wrote public/engine/manifest.json");
+main();

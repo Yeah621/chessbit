@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
-import { DEFAULT_THEME, THEME_COLOR, THEME_STORAGE_KEY } from "@/lib/theme";
+import { DEFAULT_THEME, makeTheme, THEME_COLOR, THEME_STORAGE_KEY, themeStyle } from "@/lib/theme";
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -22,19 +22,26 @@ export const viewport: Viewport = {
   themeColor: THEME_COLOR[DEFAULT_THEME],
 };
 
+/** The default style's dark mode: what a visitor with no saved choice gets when their system is dark. */
+const DEFAULT_DARK = makeTheme(themeStyle(DEFAULT_THEME), "dark");
+
 /**
- * Runs before paint so the saved theme (or, with none saved, the default Neo
- * theme) is already on <html> when the page first draws — no flash of the
- * wrong theme. It also adds the address-bar color tag lib/theme.ts keeps in sync.
+ * Runs before paint so the saved theme (or, with none saved, the default
+ * style in the system's light or dark mode) is already on <html> when the
+ * page first draws — no flash of the wrong theme. It also adds the
+ * address-bar color tag that lib/theme.ts keeps in sync.
  */
 const themeInitScript = `
 (function () {
   try {
     var colors = ${JSON.stringify(THEME_COLOR)};
-    var saved = localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});
-    var theme = saved !== null && Object.prototype.hasOwnProperty.call(colors, saved) ? saved : ${JSON.stringify(DEFAULT_THEME)};
+    var saved = null;
+    try { saved = localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)}); } catch (e) {}
+    var theme = saved !== null && Object.prototype.hasOwnProperty.call(colors, saved)
+      ? saved
+      : window.matchMedia("(prefers-color-scheme: dark)").matches ? ${JSON.stringify(DEFAULT_DARK)} : ${JSON.stringify(DEFAULT_THEME)};
     var root = document.documentElement;
-    root.classList.toggle("dark", theme === "dark");
+    root.classList.toggle("dark", theme === "dark" || theme === "neo-dark");
     root.setAttribute("data-theme", theme);
     var meta = document.createElement("meta");
     meta.name = "theme-color";

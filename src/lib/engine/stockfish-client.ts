@@ -1,19 +1,35 @@
 "use client";
 
 import type { EngineEvaluation, EngineLine, EngineStatus } from "@/types/chess";
+import { loadFailedPlan, resolveBuild, type EngineEnv, type EngineManifest, type EnginePlan } from "./engine-build";
+import { useEngineSettings } from "./engine-settings-store";
 
 export type EvaluationListener = (evaluation: EngineEvaluation) => void;
 export type StatusListener = (status: EngineStatus) => void;
-
-interface EngineManifest {
-  worker: string | null;
-  wasm: string | null;
-}
 
 export const DEFAULT_DEPTH = 18;
 export const DEFAULT_MULTIPV = 2;
 /** The most lines the live engine can be asked for. */
 export const MAX_MULTIPV = 5;
+
+/** What this page can run: the multi-threaded builds need cross-origin isolation (SharedArrayBuffer). */
+function browserEnv(): EngineEnv {
+  const isolated =
+    typeof crossOriginIsolated !== "undefined" && crossOriginIsolated && typeof SharedArrayBuffer !== "undefined";
+  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 2 : 2;
+  return { isolated, cores };
+}
+
+/** The saved Lite/Penuh + Single/Multi choice. Hydrates the store first: an engine can boot before the workspace does. */
+async function readEnginePrefs() {
+  try {
+    await useEngineSettings.persist.rehydrate();
+  } catch {
+    // No storage (private window, tests): the defaults stand.
+  }
+  const { strength, threading } = useEngineSettings.getState();
+  return { strength, threading };
+}
 
 function sideToMoveFromFen(fen: string): "w" | "b" {
   return fen.trim().split(/\s+/)[1] === "b" ? "b" : "w";
@@ -178,6 +194,8 @@ export class StockfishClient {
   /** The MultiPV value the engine process currently has set (0 = not yet sent). */
   private appliedMultiPv = 0;
   private initialized = false;
+  /** Search threads for the running build (sent as the UCI `Threads` option); 1 for single-threaded builds. */
+  private threads = 1;
   private readyPromise: Promise<void> | null = null;
 
   onStatus(listener: StatusListener): () => void {
@@ -217,29 +235,16 @@ export class StockfishClient {
           if (!res.ok) throw new Error("public/engine/manifest.json not found");
           return res.json() as Promise<EngineManifest>;
         })
-        .then((manifest) => {
-          if (!manifest.worker) {
+        .then(async (manifest) => {
+          const plan = resolveBuild(manifest, await readEnginePrefs(), browserEnv());
+          if (!plan) {
             throw new Error(
               "No Stockfish build staged in public/engine. Run `npm install` " +
                 "with network access so scripts/copy-stockfish.mjs can copy it " +
                 "from node_modules/stockfish."
             );
           }
-
-          const worker = new Worker(`/engine/${manifest.worker}`);
-          this.worker = worker;
-
-          worker.onerror = (event) => {
-            this.setStatus("error");
-            reject(new Error(event.message || "The Stockfish worker failed to load."));
-          };
-
-          worker.onmessage = (event: MessageEvent<unknown>) => {
-            if (typeof event.data !== "string") return;
-            this.handleEngineLine(event.data, resolve);
-          };
-
-          worker.postMessage("uci");
+          this.boot(manifest, plan, resolve, reject);
         })
         .catch((err: unknown) => {
           this.setStatus("error");
@@ -250,8 +255,51 @@ export class StockfishClient {
     return this.readyPromise;
   }
 
+  /**
+   * Starts the worker for `plan`. A multi-threaded or full build that fails to
+   * load (before the handshake finishes) is replaced once by the Lite single
+   * build, so a choice the browser cannot honor never leaves the app without
+   * an engine.
+   */
+  private boot(
+    manifest: EngineManifest,
+    plan: EnginePlan,
+    resolve: () => void,
+    reject: (reason: Error) => void
+  ) {
+    this.threads = plan.threads;
+    useEngineSettings.getState().setActive({
+      key: plan.key,
+      requested: plan.requested,
+      threads: plan.threads,
+      fallback: plan.fallback,
+    });
+
+    const worker = new Worker(`/engine/${plan.worker}`);
+    this.worker = worker;
+
+    worker.onerror = (event) => {
+      const next = this.initialized ? null : loadFailedPlan(manifest, plan);
+      if (next) {
+        worker.terminate();
+        this.boot(manifest, next, resolve, reject);
+        return;
+      }
+      this.setStatus("error");
+      reject(new Error(event.message || "The Stockfish worker failed to load."));
+    };
+
+    worker.onmessage = (event: MessageEvent<unknown>) => {
+      if (typeof event.data !== "string") return;
+      this.handleEngineLine(event.data, resolve);
+    };
+
+    worker.postMessage("uci");
+  }
+
   private handleEngineLine(line: string, resolveInit: () => void) {
     if (line === "uciok") {
+      if (this.threads > 1) this.send(`setoption name Threads value ${this.threads}`);
       this.send(`setoption name MultiPV value ${this.multiPv}`);
       this.appliedMultiPv = this.multiPv;
       this.send("isready");
