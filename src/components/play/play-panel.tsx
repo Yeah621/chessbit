@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { Icon } from "@/components/icons";
 import { useGameStore } from "@/lib/chess/game-store";
@@ -40,8 +41,8 @@ function SetupCard() {
   const level = levelById(config.levelId);
   const opponent = useOpponentName();
   const playEngine = useEngineSettings((s) => s.playEngine);
-  const caps = useEngineSettings((s) => opponentCapsOf(s));
-  const levels = availableLevels(caps);
+  const caps = useEngineSettings(useShallow((s) => opponentCapsOf(s)));
+  const levels = useMemo(() => availableLevels(caps), [caps]);
 
   // A local opponent's abilities come from the bridge, so ask it once when the setup opens.
   useEffect(() => {
