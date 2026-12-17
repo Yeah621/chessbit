@@ -2,11 +2,14 @@
 
 import { useGameStore } from "@/lib/chess/game-store";
 import { stopPlayback, togglePlayback } from "@/lib/chess/playback";
+import { isPlayLocked } from "@/lib/play/play-store";
 
 export type ControlKey = "first" | "prev" | "play" | "next" | "last" | "flip";
 
 /** Every board control, run the same way from the control bar and the floating quick controls. */
 export function runControl(key: ControlKey): void {
+  // A game against the engine cannot be stepped through; only the board can be flipped.
+  if (isPlayLocked() && key !== "flip") return;
   const game = useGameStore.getState();
   // Auto-play stops on any manual step; only Play itself and Flip leave it running.
   if (key !== "play" && key !== "flip") stopPlayback();

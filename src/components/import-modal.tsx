@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Chess } from "chess.js";
 
 import { Icon } from "@/components/icons";
 import { useAnalysisStore } from "@/lib/chess/analysis-store";
+import { describeGame, splitPgnGames } from "@/lib/chess/pgn-normalize";
 import { useGameStore } from "@/lib/chess/game-store";
 import { sampleGames } from "@/lib/chess/sample-games";
 import type { ImportedGame } from "@/lib/import/types";
@@ -220,6 +221,8 @@ export function ImportModal({ open, onOpenChange }: { open: boolean; onOpenChang
   const [dragging, setDragging] = useState(false);
   const [showSamples, setShowSamples] = useState(false);
   const pgnRef = useRef<HTMLTextAreaElement | null>(null);
+  // Several games pasted at once: offer them as a list to pick from.
+  const pastedGames = useMemo(() => (pgnText.trim() ? splitPgnGames(pgnText) : []), [pgnText]);
 
   const close = () => onOpenChange(false);
   const finishLoad = makeFinishLoad(close);
@@ -237,6 +240,10 @@ export function ImportModal({ open, onOpenChange }: { open: boolean; onOpenChang
 
   function submitPgn() {
     loadPgn(pgnText);
+    if (finishLoad()) setPgnText("");
+  }
+  function submitPickedGame(gameText: string) {
+    loadPgn(gameText);
     if (finishLoad()) setPgnText("");
   }
   function submitFen() {
@@ -321,12 +328,28 @@ export function ImportModal({ open, onOpenChange }: { open: boolean; onOpenChang
                 Tarik file .pgn ke sini atau <u>pilih file</u>
                 <input type="file" accept=".pgn,.txt" hidden onChange={(e) => void readFile(e.target.files?.[0])} />
               </label>
+              {pastedGames.length > 1 && (
+                <div style={{ marginTop: 8 }}>
+                  <p className="mb-1 text-[13px] text-[var(--mu)]">PGN berisi {pastedGames.length} partai — pilih yang mau dianalisis:</p>
+                  <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                    {pastedGames.map((game, i) => (
+                      <button key={i} type="button" className="game-row" onClick={() => submitPickedGame(game)}>
+                        <span className="min-w-0">
+                          <b className="block truncate">
+                            {i + 1}. {describeGame(game)}
+                          </b>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="sheet-actions">
                 <button type="button" className="primary-btn ghost-btn" onClick={() => setShowSamples((v) => !v)} aria-expanded={showSamples}>
                   Pakai contoh
                 </button>
                 <button type="button" className="primary-btn" onClick={submitPgn}>
-                  Analisis partai
+                  {pastedGames.length > 1 ? "Analisis partai pertama" : "Analisis partai"}
                 </button>
               </div>
               {showSamples && (

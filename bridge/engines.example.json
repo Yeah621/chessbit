@@ -1,0 +1,20 @@
+{
+  "port": 8765,
+  "allowedOrigins": ["http://localhost:3000", "https://NAMA-APP-KAMU.vercel.app"],
+  "engines": {
+    "sf19": {
+      "name": "Stockfish 19",
+      "path": "C:/engines/stockfish/stockfish-windows-x86-64-avx2.exe",
+      "options": { "Threads": 8, "Hash": 1024 }
+    },
+    "reckless": {
+      "name": "Reckless",
+      "path": "C:/engines/reckless/reckless.exe",
+      "options": { "Threads": 8, "Hash": 512 }
+    },
+    "punyaku": {
+      "name": "Engine buatan sendiri",
+      "path": "C:/engines/punyaku/punyaku.exe"
+    }
+  }
+}

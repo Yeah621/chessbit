@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { isPlayLocked } from "@/lib/play/play-store";
 import { useGameStore } from "./game-store";
 import { stopPlayback, togglePlayback } from "./playback";
 
@@ -46,6 +47,8 @@ export function useKeyboardNavigation() {
       // While a dialog (the import sheet) is open the board behind it is not
       // the thing being operated.
       if (document.querySelector('[role="dialog"]')) return;
+      // In a game against the engine the arrows, Home/End, Space and Esc do nothing; only F (flip) is left.
+      if (isPlayLocked() && event.key !== "f" && event.key !== "F") return;
 
       switch (event.key) {
         case "ArrowLeft":

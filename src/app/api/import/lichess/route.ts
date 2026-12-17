@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { LICHESS_STANDARD_PERF_TYPES, isStandardLichessGame } from "@/lib/import/standard";
 import type { ImportedGame } from "@/lib/import/types";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const res = await fetch(
-      `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${MAX_GAMES}&pgnInJson=true&clocks=true&opening=true`,
+      `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${MAX_GAMES}&pgnInJson=true&clocks=true&opening=true&perfType=${LICHESS_STANDARD_PERF_TYPES}`,
       { headers: { Accept: "application/x-ndjson" } }
     );
     if (res.status === 404) {
@@ -53,6 +54,7 @@ export async function GET(request: NextRequest) {
         continue;
       }
 
+      if (!isStandardLichessGame(g)) continue;
       const pgn = typeof g.pgn === "string" ? g.pgn : null;
       if (!pgn) continue;
 

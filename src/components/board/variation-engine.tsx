@@ -9,6 +9,7 @@ import { useGameStore } from "@/lib/chess/game-store";
 import { variationFen, variationPositions } from "@/lib/chess/variation";
 import { useVariationEvalStore } from "@/lib/chess/variation-eval-store";
 import { StockfishClient } from "@/lib/engine/stockfish-client";
+import { engineKeyFor, useEngineSettings } from "@/lib/engine/engine-settings-store";
 
 /**
  * Keeps the open "what if" line searched: every position of it, to
@@ -23,13 +24,14 @@ import { StockfishClient } from "@/lib/engine/stockfish-client";
 function VariationEngine() {
   const variation = useGameStore((s) => s.variation);
   const clientRef = useRef<StockfishClient | null>(null);
+  const engineKey = useEngineSettings((s) => engineKeyFor(s, "analysis"));
   // Runs are chained: a new run starts only after the previous one has fully
   // ended, because the client answers one search at a time and a cancelled
   // search still has to report its (discarded) result before the next begins.
   const chainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
-    const client = new StockfishClient();
+    const client = new StockfishClient("analysis");
     clientRef.current = client;
     const unsubscribe = client.onStatus((status) => useVariationEvalStore.getState().setEngine(status));
     client.init().catch(() => {
@@ -41,7 +43,7 @@ function VariationEngine() {
       clientRef.current = null;
       useVariationEvalStore.getState().setEngine("idle");
     };
-  }, []);
+  }, [engineKey]);
 
   // A new run for every change to the line's moves. Moving the cursor within
   // an unchanged line does not restart anything.

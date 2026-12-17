@@ -21,6 +21,8 @@ import { getPieceSet, pieceSrc } from "@/lib/chess/pieces";
 import { stopPlayback } from "@/lib/chess/playback";
 import { engineArrows } from "@/lib/engine/engine-arrows";
 import { useLiveEngineStore } from "@/lib/engine/live-engine-store";
+import { isPlayLocked, usePlayStore } from "@/lib/play/play-store";
+import { useTrainingBoardHint, useTrainingHidesHints } from "@/lib/training/use-training-hint";
 import { squareAtPoint, squareOrigin } from "@/lib/chess/board-geometry";
 import { bestLineOf, useViewedMove } from "@/lib/analysis/use-current-evaluation";
 import { CLASSIFICATION_STYLES, ERROR_CLASSIFICATIONS } from "@/lib/analysis/classification-style";
@@ -181,6 +183,13 @@ function useMeasuredWidth<T extends HTMLElement>() {
 const SWIPE_DISTANCE = 44;
 const SWIPE_DOMINANCE = 1.6;
 
+/** In a game against the engine: whether the person may move in `fen` — their own turn, at the end of the game. */
+function mayMoveInGame(fen: string): boolean {
+  const game = useGameStore.getState();
+  if (game.variation !== null || game.currentMoveIndex !== game.moveList.length - 1) return false;
+  return fen.split(" ")[1] === usePlayStore.getState().humanColor;
+}
+
 export function AnalysisBoard() {
   const currentFen = useGameStore((s) => s.currentFen);
   const orientation = useGameStore((s) => s.orientation);
@@ -296,6 +305,8 @@ export function AnalysisBoard() {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (Math.abs(dx) > SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * SWIPE_DOMINANCE) {
+      // In a game against the engine the board belongs to the game; it is not stepped through.
+      if (isPlayLocked()) return;
       stopPlayback();
       if (dx < 0) stepForward();
       else stepBackward();
@@ -307,9 +318,14 @@ export function AnalysisBoard() {
   // picker), then offers a moment to change it — which takes that one move
   // back and replays it with a different piece. Kept with the position the
   // promotion produced, like `selection`, so it can never outlive it.
-  const [promotionState, setPromotionState] = useState<{ from: Square; to: Square; fen: string } | null>(
-    null
-  );
+  // `deferred`: in a game against the engine the move is NOT made until a
+  // piece is picked (a promotion cannot be taken back once the engine answers).
+  const [promotionState, setPromotionState] = useState<{
+    from: Square;
+    to: Square;
+    fen: string;
+    deferred?: boolean;
+  } | null>(null);
   if (promotionState !== null && promotionState.fen !== currentFen) {
     setPromotionState(null);
   }
@@ -318,6 +334,20 @@ export function AnalysisBoard() {
   const attemptMove = useCallback(
     (from: Square, to: Square): boolean => {
       const promotes = isPawnPromotion(currentFen, from, to);
+      if (isPlayLocked()) {
+        // A game against the engine: only the person's own pieces, only on their turn, only on the latest position.
+        if (!mayMoveInGame(currentFen)) return false;
+        if (promotes) {
+          try {
+            const legal = new Chess(currentFen).moves({ square: from, verbose: true });
+            if (!legal.some((m) => m.to === to)) return false;
+          } catch {
+            return false;
+          }
+          setPromotionState({ from, to, fen: currentFen, deferred: true });
+          return false;
+        }
+      }
       const moved = makeMove(from, to, "q");
       setPromotionState(
         moved && promotes ? { from, to, fen: useGameStore.getState().currentFen } : null
@@ -372,7 +402,7 @@ export function AnalysisBoard() {
       try {
         const chess = new Chess(currentFen);
         const piece = chess.get(square);
-        if (piece && piece.color === chess.turn()) {
+        if (piece && piece.color === chess.turn() && (!isPlayLocked() || mayMoveInGame(currentFen))) {
           setSelection(selectedSquare === square ? null : { square, fen: currentFen });
         } else {
           setSelection(null);
@@ -386,12 +416,23 @@ export function AnalysisBoard() {
 
   function changePromotion(piece: PromotionPiece) {
     if (!pendingPromotion) return;
+    if (pendingPromotion.deferred) {
+      const { from, to } = pendingPromotion;
+      setPromotionState(null);
+      makeMove(from, to, piece);
+      return;
+    }
     // Take the queen promotion back (a move of the line being played), or — when
     // it was the game's own next move, which can't be taken back — step off it.
     if (!takeBack()) stepBackward();
     makeMove(pendingPromotion.from, pendingPromotion.to, piece);
     setPromotionState(null);
   }
+
+  // Mistake training: a hint tints the piece to move (and the target once shown), and while a
+  // question waits for its answer the engine's arrows stay off so they cannot give it away.
+  const trainingHint = useTrainingBoardHint();
+  const trainingHidesHints = useTrainingHidesHints();
 
   // Highlights: the last move played (its from-square yellow, its to-square in
   // the move's classification color), the tap-selected square, legal-move dots
@@ -455,11 +496,16 @@ export function AnalysisBoard() {
       // Defensive only — currentFen always comes from chess.js itself.
     }
 
+    if (trainingHint) {
+      merge(trainingHint.from, { backgroundColor: "rgba(129,182,76,0.6)" });
+      if (trainingHint.to) merge(trainingHint.to, { backgroundColor: "rgba(129,182,76,0.45)" });
+    }
+
     // Right-click marks go on last so they read over every other tint.
     for (const square of markedSquares) merge(square, { backgroundColor: MARK_COLOR });
 
     return styles;
-  }, [lastMove, markedSquares, playedClassification, selectedSquare, legalTargets, captureTargets, currentFen]);
+  }, [lastMove, markedSquares, playedClassification, selectedSquare, legalTargets, captureTargets, currentFen, trainingHint]);
 
   // Arrows, in the design's order: when the move just played was flagged
   // (inaccuracy / mistake / miss / blunder) a green arrow for what should have
@@ -487,8 +533,8 @@ export function AnalysisBoard() {
     }
   }, [currentFen]);
   const recommended = useMemo(
-    () => (liveEngine && showEngineArrows ? engineArrows(liveEvaluation, currentFen, engineLines, legalUci) : []),
-    [liveEngine, showEngineArrows, liveEvaluation, currentFen, engineLines, legalUci]
+    () => (liveEngine && showEngineArrows && !trainingHidesHints ? engineArrows(liveEvaluation, currentFen, engineLines, legalUci) : []),
+    [liveEngine, showEngineArrows, trainingHidesHints, liveEvaluation, currentFen, engineLines, legalUci]
   );
 
   const arrows = useMemo(() => {
@@ -508,6 +554,13 @@ export function AnalysisBoard() {
         color: BEST_ALTERNATIVE_ARROW_COLOR,
       });
     }
+    if (trainingHint?.to) {
+      drawn.push({
+        startSquare: trainingHint.from as Square,
+        endSquare: trainingHint.to as Square,
+        color: BEST_ALTERNATIVE_ARROW_COLOR,
+      });
+    }
     if (showArrows && playedClassification && playedFrom && playedTo) {
       drawn.push({
         startSquare: playedFrom,
@@ -516,7 +569,7 @@ export function AnalysisBoard() {
       });
     }
     return drawn;
-  }, [recommended, betterMoveUci, showArrows, playedClassification, playedFrom, playedTo]);
+  }, [recommended, betterMoveUci, trainingHint, showArrows, playedClassification, playedFrom, playedTo]);
 
   const arrowOptions = useMemo(() => arrowOptionsFor(arrowStyle), [arrowStyle]);
 
@@ -585,7 +638,7 @@ export function AnalysisBoard() {
 
         {pendingPromotion && (
           <div className="promotion-bar" role="group" aria-label="Ganti promosi">
-            <span className="text-[var(--mu)]">Promosi ke vezir — ganti?</span>
+            <span className="text-[var(--mu)]">{pendingPromotion.deferred ? "Pilih bidak promosi" : "Promosi ke vezir — ganti?"}</span>
             <div className="ml-auto flex gap-1">
               {PROMOTION_PIECES.map(([piece, name]) => (
                 <button

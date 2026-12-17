@@ -14,6 +14,7 @@ import {
 import { pieceSrc } from "@/lib/chess/pieces";
 import { ENGINE_LABEL, FALLBACK_NOTE, type EngineStrength, type EngineThreading } from "@/lib/engine/engine-build";
 import { useEngineSettings } from "@/lib/engine/engine-settings-store";
+import { LocalEngineSettings } from "./local-engine-settings";
 import {
   applyTheme,
   currentTheme,
@@ -239,6 +240,7 @@ export function ViewSettings() {
             Terapkan (muat ulang)
           </button>
         )}
+        <LocalEngineSettings />
       </div>
     </span>
   );

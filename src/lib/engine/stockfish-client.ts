@@ -2,15 +2,23 @@
 
 import type { EngineEvaluation, EngineLine, EngineStatus } from "@/types/chess";
 import { loadFailedPlan, resolveBuild, type EngineEnv, type EngineManifest, type EnginePlan } from "./engine-build";
-import { useEngineSettings } from "./engine-settings-store";
+import { BridgeTransport, bridgeEngineUrl } from "./bridge-transport";
+import { useEngineSettings, type EnginePurpose } from "./engine-settings-store";
+import type { EngineTransport } from "./engine-transport";
 
 export type EvaluationListener = (evaluation: EngineEvaluation) => void;
 export type StatusListener = (status: EngineStatus) => void;
+
+/** How long a local engine may take to answer the UCI handshake (a big network can take a few seconds to load). */
+const LOCAL_HANDSHAKE_TIMEOUT_MS = 15000;
 
 export const DEFAULT_DEPTH = 18;
 export const DEFAULT_MULTIPV = 2;
 /** The most lines the live engine can be asked for. */
 export const MAX_MULTIPV = 5;
+
+/** How hard the engine plays when it is an opponent: a rating to imitate (UCI_Elo, 1320–3190), or null for full strength. */
+export type PlayStrength = { elo: number } | null;
 
 /** What this page can run: the multi-threaded builds need cross-origin isolation (SharedArrayBuffer). */
 function browserEnv(): EngineEnv {
@@ -27,8 +35,8 @@ async function readEnginePrefs() {
   } catch {
     // No storage (private window, tests): the defaults stand.
   }
-  const { strength, threading } = useEngineSettings.getState();
-  return { strength, threading };
+  const { strength, threading, bridgeUrl, analysisEngine, playEngine } = useEngineSettings.getState();
+  return { strength, threading, bridgeUrl, analysisEngine, playEngine };
 }
 
 function sideToMoveFromFen(fen: string): "w" | "b" {
@@ -180,7 +188,9 @@ export function toEngineLine(
  * message-ordering argument.
  */
 export class StockfishClient {
-  private worker: Worker | null = null;
+  private worker: EngineTransport | null = null;
+  /** "wasm" (the browser's Stockfish) or "local:<id>" (an engine on the bridge): which engine is really answering. */
+  private engineKey = "wasm";
   private status: EngineStatus = "idle";
   private readonly statusListeners = new Set<StatusListener>();
   private readonly evaluationListeners = new Set<EvaluationListener>();
@@ -189,7 +199,12 @@ export class StockfishClient {
   private currentDepth = DEFAULT_DEPTH;
   private readonly linesByMultipv = new Map<number, EngineLine>();
   private lastEvaluation: EngineEvaluation | null = null;
-  private readonly onceResolvers: Array<(evaluation: EngineEvaluation) => void> = [];
+  private readonly onceResolvers: Array<{ resolve: (evaluation: EngineEvaluation) => void; reject: (reason: Error) => void }> = [];
+  /** One entry per `chooseMove` search still running, oldest first; each gets that search's bestmove (null = none). */
+  private readonly moveResolvers: Array<(uci: string | null) => void> = [];
+  private strength: PlayStrength = null;
+  /** The strength the engine process currently has set ("" = not yet sent). */
+  private appliedStrength = "";
   private multiPv = DEFAULT_MULTIPV;
   /** The MultiPV value the engine process currently has set (0 = not yet sent). */
   private appliedMultiPv = 0;
@@ -197,6 +212,13 @@ export class StockfishClient {
   /** Search threads for the running build (sent as the UCI `Threads` option); 1 for single-threaded builds. */
   private threads = 1;
   private readyPromise: Promise<void> | null = null;
+
+  constructor(private readonly purpose: EnginePurpose = "analysis") {}
+
+  /** The engine this client is really running on — "wasm" or "local:<id>" — once init() has finished. */
+  getEngineKey(): string {
+    return this.engineKey;
+  }
 
   onStatus(listener: StatusListener): () => void {
     this.statusListeners.add(listener);
@@ -222,37 +244,111 @@ export class StockfishClient {
     this.worker?.postMessage(command);
   }
 
-  /** Boots the worker and completes the UCI handshake. Safe to call repeatedly. */
+  /** Boots the engine and completes the UCI handshake. Safe to call repeatedly. */
   init(): Promise<void> {
     if (this.readyPromise) return this.readyPromise;
     if (typeof window === "undefined") return Promise.resolve();
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       this.setStatus("loading");
-
-      fetch("/engine/manifest.json")
-        .then((res) => {
-          if (!res.ok) throw new Error("public/engine/manifest.json not found");
-          return res.json() as Promise<EngineManifest>;
-        })
-        .then(async (manifest) => {
-          const plan = resolveBuild(manifest, await readEnginePrefs(), browserEnv());
-          if (!plan) {
-            throw new Error(
-              "No Stockfish build staged in public/engine. Run `npm install` " +
-                "with network access so scripts/copy-stockfish.mjs can copy it " +
-                "from node_modules/stockfish."
-            );
-          }
-          this.boot(manifest, plan, resolve, reject);
-        })
-        .catch((err: unknown) => {
-          this.setStatus("error");
-          reject(err instanceof Error ? err : new Error(String(err)));
-        });
+      void this.start(resolve, reject);
     });
 
     return this.readyPromise;
+  }
+
+  private async start(resolve: () => void, reject: (reason: Error) => void) {
+    try {
+      const prefs = await readEnginePrefs();
+
+      // A local engine (an .exe on the bridge) when one is chosen for this purpose and reachable;
+      // otherwise — or if it fails — the browser's Stockfish, so a missing bridge never leaves no engine.
+      const localId = this.purpose === "play" ? prefs.playEngine : prefs.analysisEngine;
+      if (localId && (await this.bootLocal(prefs.bridgeUrl, localId, resolve))) return;
+      this.engineKey = "wasm";
+      useEngineSettings.getState().setLocalActive(this.purpose, null);
+
+      const res = await fetch("/engine/manifest.json");
+      if (!res.ok) throw new Error("public/engine/manifest.json not found");
+      const manifest = (await res.json()) as EngineManifest;
+      const plan = resolveBuild(manifest, prefs, browserEnv());
+      if (!plan) {
+        throw new Error(
+          "No Stockfish build staged in public/engine. Run `npm install` " +
+            "with network access so scripts/copy-stockfish.mjs can copy it " +
+            "from node_modules/stockfish."
+        );
+      }
+      this.boot(manifest, plan, resolve, reject);
+    } catch (err: unknown) {
+      this.setStatus("error");
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  /**
+   * Connects to engine `id` on the local bridge and finishes the UCI handshake.
+   * Resolves true when it is ready (and the client's init is resolved), false
+   * when it could not be reached or did not answer — the caller then falls back.
+   */
+  private async bootLocal(bridgeUrl: string, id: string, resolveInit: () => void): Promise<boolean> {
+    let transport: BridgeTransport;
+    try {
+      transport = await BridgeTransport.connect(bridgeEngineUrl(bridgeUrl, id));
+    } catch {
+      return false;
+    }
+    this.worker = transport;
+    this.threads = 1; // threads and hash come from the bridge's engines.json
+    this.engineKey = `local:${id}`;
+
+    const ready = await new Promise<boolean>((done) => {
+      const timer = setTimeout(() => done(false), LOCAL_HANDSHAKE_TIMEOUT_MS);
+      transport.onmessage = (event) => {
+        if (typeof event.data !== "string") return;
+        this.handleEngineLine(event.data, () => {
+          clearTimeout(timer);
+          // Recorded before init resolves, so whoever awaits init() already sees which engine runs.
+          useEngineSettings.getState().setLocalActive(this.purpose, id);
+          resolveInit();
+          done(true);
+        });
+      };
+      transport.onclose = () => {
+        clearTimeout(timer);
+        if (this.initialized) this.onLocalLost(transport);
+        else done(false);
+      };
+      transport.onerror = () => undefined;
+      transport.postMessage("uci");
+    });
+
+    if (!ready) {
+      transport.terminate();
+      this.worker = null;
+      this.appliedMultiPv = 0;
+      this.appliedStrength = "";
+      return false;
+    }
+    return true;
+  }
+
+  /** The bridge or the engine went away mid-session: fail what is waiting, and boot afresh (falling back if need be) on next use. */
+  private onLocalLost(lost: BridgeTransport) {
+    if (this.worker !== lost) return;
+    this.worker = null;
+    this.readyPromise = null;
+    this.initialized = false;
+    this.appliedMultiPv = 0;
+    this.appliedStrength = "";
+    useEngineSettings.getState().setLocalActive(this.purpose, null);
+    this.failPending(new Error("Koneksi ke engine lokal terputus."));
+    this.setStatus("error");
+  }
+
+  private failPending(error: Error) {
+    for (const resolve of this.moveResolvers.splice(0)) resolve(null);
+    for (const waiting of this.onceResolvers.splice(0)) waiting.reject(error);
   }
 
   /**
@@ -276,9 +372,10 @@ export class StockfishClient {
     });
 
     const worker = new Worker(`/engine/${plan.worker}`);
-    this.worker = worker;
+    this.worker = worker as unknown as EngineTransport;
+    this.engineKey = "wasm";
 
-    worker.onerror = (event) => {
+    worker.onerror = (event: ErrorEvent) => {
       const next = this.initialized ? null : loadFailedPlan(manifest, plan);
       if (next) {
         worker.terminate();
@@ -332,9 +429,15 @@ export class StockfishClient {
 
     if (line.startsWith("bestmove")) {
       if (this.status === "analyzing") this.setStatus("ready");
-      const resolve = this.onceResolvers.shift();
-      if (resolve) {
-        resolve(this.lastEvaluation ?? { fen: this.currentFen, depth: 0, lines: [] });
+      const moveResolve = this.moveResolvers.shift();
+      if (moveResolve) {
+        const token = line.split(/\s+/)[1];
+        moveResolve(token && token !== "(none)" && token !== "0000" ? token : null);
+        return;
+      }
+      const waiting = this.onceResolvers.shift();
+      if (waiting) {
+        waiting.resolve(this.lastEvaluation ?? { fen: this.currentFen, depth: 0, lines: [] });
       }
     }
   }
@@ -386,10 +489,63 @@ export class StockfishClient {
     this.lastEvaluation = null;
     this.setStatus("analyzing");
 
-    return new Promise<EngineEvaluation>((resolve) => {
-      this.onceResolvers.push(resolve);
+    return new Promise<EngineEvaluation>((resolve, reject) => {
+      this.onceResolvers.push({ resolve, reject });
       this.send(`position fen ${fen}`);
       this.send(`go depth ${depth}`);
+    });
+  }
+
+  /**
+   * How strongly the engine plays its NEXT move: a rating to imitate, or null
+   * for full strength. Sent to the engine just before that search starts.
+   */
+  setStrength(strength: PlayStrength) {
+    this.strength = strength;
+  }
+
+  private applyStrength() {
+    const key = this.strength ? `elo:${Math.round(this.strength.elo)}` : "full";
+    if (key === this.appliedStrength) return;
+    if (this.strength) {
+      this.send("setoption name UCI_LimitStrength value true");
+      this.send(`setoption name UCI_Elo value ${Math.round(this.strength.elo)}`);
+    } else {
+      this.send("setoption name UCI_LimitStrength value false");
+      this.send("setoption name Skill Level value 20");
+    }
+    this.appliedStrength = key;
+  }
+
+  /** Tells the engine a new game starts (clears what it remembers of the last one). */
+  async newGame(): Promise<void> {
+    await this.init();
+    this.send("ucinewgame");
+  }
+
+  /**
+   * Plays one move as an opponent: searches `fen` for about `movetimeMs` at the
+   * strength set with `setStrength` and resolves with the move in UCI form
+   * ("e2e4", "e7e8q"), or null when there is no legal move. `stop()` ends the
+   * search early and resolves with whatever move it had reached.
+   */
+  async chooseMove(fen: string, movetimeMs: number): Promise<string | null> {
+    await this.init();
+    if (this.status === "analyzing") this.send("stop");
+    this.applyMultiPv();
+    this.applyStrength();
+
+    this.currentFen = fen;
+    this.currentTurn = sideToMoveFromFen(fen);
+    this.currentDepth = DEFAULT_DEPTH;
+    this.linesByMultipv.clear();
+    this.lastEvaluation = null;
+    this.setStatus("analyzing");
+
+    return new Promise<string | null>((resolve) => {
+      this.moveResolvers.push(resolve);
+      this.send(`position fen ${fen}`);
+      this.send(`go movetime ${Math.max(10, Math.round(movetimeMs))}`);
     });
   }
 
@@ -412,6 +568,8 @@ export class StockfishClient {
   }
 
   terminate() {
+    for (const resolve of this.moveResolvers.splice(0)) resolve(null);
+    this.appliedStrength = "";
     this.worker?.terminate();
     this.worker = null;
     this.readyPromise = null;

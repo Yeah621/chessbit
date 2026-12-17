@@ -820,6 +820,23 @@ svg {
   background: var(--ac);
   transition: transform 0.3s cubic-bezier(0.3, 0.8, 0.3, 1);
 }
+/* More than four tabs: a row that scrolls sideways, the open tab marked by its own underline. */
+.tabs.tabs-scroll {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+.tabs.tabs-scroll button[role="tab"] {
+  flex: 1 0 auto;
+  padding: 12px 14px;
+  white-space: nowrap;
+}
+.tabs.tabs-scroll button[role="tab"][aria-selected="true"] {
+  box-shadow: inset 0 -3px 0 var(--ac);
+}
 .tab-page {
   padding: 16px;
   animation: fade-up 0.3s ease;
@@ -2229,6 +2246,7 @@ body.has-fab .toast {
 :root[data-theme^="neo"] .tabs { border-bottom: 2px solid var(--nb-line); }
 :root[data-theme^="neo"] .tabs button[role="tab"] { position: relative; z-index: 1; padding: 14px 4px; color: var(--mu); font-weight: 800; }
 :root[data-theme^="neo"] .tabs button[role="tab"]:hover { color: var(--tx); }
+:root[data-theme^="neo"] .tabs.tabs-scroll button[role="tab"] { padding: 14px 12px; }
 :root[data-theme^="neo"] .tabs button[role="tab"][aria-selected="true"] { color: var(--nb-ink); }
 :root[data-theme^="neo"] .tabs .tab-underline { z-index: 0; top: 0; bottom: 0; height: auto; background: none; border-radius: 0; }
 :root[data-theme^="neo"] .tabs .tab-underline::before {
@@ -2329,3 +2347,176 @@ body.has-fab .toast {
   :root[data-theme^="neo"] section[aria-label^="Kenapa langkah"] button[aria-pressed="false"]:hover { background: var(--nb-pink-100); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--nb-shadow); }
 }
 :root[data-theme^="neo"] section[aria-label^="Kenapa langkah"] button[aria-pressed="true"] { background: var(--nb-pink-200); transform: translate(2px, 2px); box-shadow: 0 0 0 var(--nb-shadow) !important; }
+
+
+/* ------------------------------------------------------------------ */
+/* Main lawan engine: mode switch, setup card, game card, live clock   */
+/* ------------------------------------------------------------------ */
+
+.mode-switch {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--p2);
+}
+.mode-switch button {
+  padding: 5px 12px;
+  border-radius: 8px;
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 800;
+}
+.mode-switch button.on {
+  background: var(--pn);
+  color: var(--tx);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.mode-switch button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+:root[data-theme^="neo"] .mode-switch { gap: 3px; background: var(--nb-pink-50); border: 2px solid var(--nb-line); border-radius: 12px; }
+:root[data-theme^="neo"] .mode-switch button { border-radius: 8px; font-weight: 800; }
+:root[data-theme^="neo"] .mode-switch button.on { background: var(--nb-pink-300); color: var(--nb-ink); box-shadow: inset 0 0 0 2px var(--nb-ink); }
+@media (max-width: 520px) {
+  .mode-switch button { padding: 5px 8px; }
+}
+
+.play-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.play-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.play-group h3 {
+  margin-bottom: 6px;
+  color: var(--mu);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.play-opts {
+  display: grid;
+  gap: 6px;
+}
+.play-opts.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+.play-opts.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.play-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 4px;
+  text-align: center;
+}
+.play-opt b {
+  font-size: 13px;
+  font-weight: 800;
+}
+.play-opt small {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.75;
+}
+.play-inc {
+  margin: 8px 0 0;
+}
+.play-note {
+  margin-top: 6px;
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.play-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 0;
+}
+.play-status b {
+  font-size: 15px;
+  font-weight: 800;
+}
+.play-status span {
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 600;
+}
+.play-error {
+  color: var(--danger, #d64545);
+}
+.play-moves {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--p2);
+  font-size: 13px;
+}
+.play-move-row {
+  display: grid;
+  grid-template-columns: 34px 1fr 1fr;
+  gap: 6px;
+  padding: 3px 0;
+}
+.play-move-row span {
+  color: var(--mu);
+  font-weight: 700;
+}
+.play-actions {
+  display: flex;
+  gap: 8px;
+}
+.play-actions > * {
+  flex: 1;
+}
+.play-actions.column {
+  flex-direction: column;
+}
+.play-result {
+  margin-bottom: 0;
+  text-align: center;
+}
+.play-result h2 {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.play-result p {
+  margin-top: 2px;
+  color: var(--mu);
+  font-size: 13px;
+  font-weight: 600;
+}
+.play-result[data-outcome="win"] h2 {
+  color: var(--ac);
+}
+.play-result[data-outcome="loss"] h2 {
+  color: var(--danger, #d64545);
+}
+
+/* A clock under ten seconds. */
+.clock.low {
+  background: #c0392b;
+  color: #fff;
+}
+.clock.low.on {
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.32);
+}
+:root[data-theme^="neo"] .clock.low,
+:root[data-theme^="neo"] .clock.low.on {
+  background: var(--danger, #d64545);
+  color: #fff;
+}

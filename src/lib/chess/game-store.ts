@@ -5,6 +5,7 @@ import { Chess, type Square } from "chess.js";
 
 import type { BoardOrientation, GameSource, MoveListEntry } from "@/types/chess";
 import { parsePgnClocks, type PlyClocks } from "./pgn-clocks";
+import { detectVariant, normalizePgn, readHeaders, replayLeniently, splitPgnGames } from "./pgn-normalize";
 import { sampleGames } from "./sample-games";
 import {
   routeMove,
@@ -105,6 +106,8 @@ interface GameState {
    *  [%clk] comments; empty when the PGN carries none (or any other source). */
   clocks: PlyClocks;
   loadError: string | null;
+  /** A note about a game that DID load (several games pasted, a bad move dropped), shown while that game is on the board. */
+  loadNotice: { gameId: string; text: string } | null;
 
   loadPgn: (pgn: string) => void;
   loadFen: (fen: string) => void;
@@ -142,6 +145,7 @@ interface GameState {
   takeBack: () => boolean;
 
   clearError: () => void;
+  dismissNotice: () => void;
 }
 
 export const useGameStore = create<GameState>()((set, get) => ({
@@ -157,33 +161,38 @@ export const useGameStore = create<GameState>()((set, get) => ({
   headers: {},
   clocks: [],
   loadError: null,
+  loadNotice: null,
 
   loadPgn: (pgnText: string) => {
     if (!pgnText.trim()) {
       set({ loadError: "Tempel PGN terlebih dahulu." });
       return;
     }
-    try {
-      const chess = new Chess();
-      chess.loadPgn(pgnText.trim());
-      const headers = chess.header();
+
+    // Text pasted from the web is often not strict PGN: several games at once, figurines,
+    // "½-½", long dashes… Take the first game and repair what can be repaired (pgn-normalize.ts).
+    const games = splitPgnGames(pgnText);
+    const notes: string[] = [];
+    if (games.length > 1) notes.push(`PGN berisi ${games.length} partai; yang dimuat adalah partai pertama.`);
+    const text = normalizePgn(games[0] ?? pgnText);
+
+    const variant = detectVariant(text);
+    if (variant) {
+      set({ loadError: `Varian "${variant}" belum didukung — yang bisa dianalisis hanya catur standar.`, loadNotice: null });
+      return;
+    }
+
+    const apply = (chess: Chess, tags: Record<string, string>, clocksText: string, extraNotes: string[]) => {
       const { startFen, moveList } = extractGame(chess);
-      const label =
-        headers.White && headers.Black
-          ? `${headers.White} vs ${headers.Black}`
-          : null;
-      // Kept for the annotated PGN export (only real text values: chess.js may hand back null for an unset tag).
+      const label = tags.White && tags.Black ? `${tags.White} vs ${tags.Black}` : null;
       // Clocks only count when there is exactly one per ply; anything else means
       // the comments and the moves disagree, and a wrong clock is worse than none.
-      const parsedClocks = parsePgnClocks(pgnText);
+      const parsedClocks = parsePgnClocks(clocksText);
       const clocks = parsedClocks.length === moveList.length ? parsedClocks : [];
-      const tags: Record<string, string> = {};
-      for (const [name, value] of Object.entries(headers)) {
-        if (typeof value === "string") tags[name] = value;
-      }
-
+      const gameId = newGameId();
+      const allNotes = [...notes, ...extraNotes];
       set({
-        gameId: newGameId(),
+        gameId,
         startFen,
         moveList,
         currentMoveIndex: moveList.length - 1,
@@ -194,13 +203,39 @@ export const useGameStore = create<GameState>()((set, get) => ({
         clocks,
         variation: null,
         loadError: null,
+        loadNotice: allNotes.length > 0 ? { gameId, text: allNotes.join(" ") } : null,
       });
+    };
+
+    try {
+      const chess = new Chess();
+      chess.loadPgn(text);
+      // Kept for the annotated PGN export (only real text values: chess.js may hand back null for an unset tag).
+      const tags: Record<string, string> = {};
+      for (const [name, value] of Object.entries(chess.header())) {
+        if (typeof value === "string") tags[name] = value;
+      }
+      apply(chess, tags, text, []);
     } catch (err) {
+      // Strict parsing refused it: play the moves one by one and keep everything up to the first bad one.
+      const lenient = replayLeniently(text);
+      if (lenient.plies >= 1) {
+        const moveNo = Math.floor(lenient.plies / 2) + 1;
+        const extra =
+          lenient.stoppedAt === null
+            ? []
+            : [
+                `Langkah "${lenient.stoppedAt}" (sekitar langkah ke-${moveNo}) tidak bisa dibaca atau tidak sah, jadi partai dimuat sampai ${lenient.plies} ply; sisanya diabaikan.`,
+              ];
+        apply(lenient.chess, readHeaders(text), text, extra);
+        return;
+      }
       set({
         loadError:
           err instanceof Error
             ? `Tidak bisa membaca PGN itu: ${err.message}`
             : "Tidak bisa membaca PGN itu.",
+        loadNotice: null,
       });
     }
   },
@@ -428,4 +463,5 @@ export const useGameStore = create<GameState>()((set, get) => ({
   },
 
   clearError: () => set({ loadError: null }),
+  dismissNotice: () => set({ loadNotice: null }),
 }));

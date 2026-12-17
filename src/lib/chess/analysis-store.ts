@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 
+import { engineKeyFor, useEngineSettings } from "@/lib/engine/engine-settings-store";
 import { StockfishClient } from "@/lib/engine/stockfish-client";
 import type {
   AnalyzedMove,
@@ -81,6 +82,8 @@ export const IDLE_DEEP_SEARCH: DeepSearchState = {
 const LIVE_READOUT_INTERVAL_MS = 120;
 
 interface AnalysisState {
+  /** The engine that made the review on screen: "wasm" or "local:<id>". Reviews by different engines are not interchangeable. */
+  engineKey: string;
   phase: AnalysisPhase;
   completed: number;
   total: number;
@@ -140,8 +143,20 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
   let deepSearchToken = 0;
   let deepSearchRun: Promise<void> | null = null;
 
+  // The engine the shared client was made for. When the person picks another engine in the
+  // settings, the next scan starts a client for it (never while a scan or Deep Search is running).
+  let clientEngine = "wasm";
+
   function getClient(): StockfishClient {
-    if (!client) client = new StockfishClient();
+    const wanted = engineKeyFor(useEngineSettings.getState(), "analysis");
+    if (client && wanted !== clientEngine && !isScanning() && deepSearchRun === null) {
+      client.terminate();
+      client = null;
+    }
+    if (!client) {
+      client = new StockfishClient("analysis");
+      clientEngine = wanted;
+    }
     return client;
   }
 
@@ -184,6 +199,7 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
   }
 
   return {
+    engineKey: "wasm",
     phase: "idle",
     completed: 0,
     total: 0,
@@ -230,7 +246,7 @@ export const useAnalysisStore = create<AnalysisState>()((set, get) => {
             set({ completed, total, phase, scanDepth: phase === "quick" ? quickDepth : deepDepth }),
           isCancelled: () => cancelRequested,
         });
-        set({ phase: cancelRequested ? "cancelled" : "done", result, scanDepth: 0 });
+        set({ phase: cancelRequested ? "cancelled" : "done", result, scanDepth: 0, engineKey: getClient().getEngineKey() });
       } catch (err) {
         set({ phase: "error", scanDepth: 0, error: err instanceof Error ? err.message : "Analysis failed." });
       }

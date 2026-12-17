@@ -11,6 +11,8 @@ import { playerName, playerRating } from "@/lib/chess/game-info";
 import { useGameStore } from "@/lib/chess/game-store";
 import { clockAfter, formatClock, parseTimeControl } from "@/lib/chess/pgn-clocks";
 import { pieceSrc } from "@/lib/chess/pieces";
+import { usePlayStore } from "@/lib/play/play-store";
+import { PlayClock } from "@/components/play/play-clock";
 
 /**
  * One player's strip above or below the board: a king for an avatar, name and
@@ -29,6 +31,8 @@ export function PlayerRow({ color }: { color: "w" | "b" }) {
   const currentMoveIndex = useGameStore((s) => s.currentMoveIndex);
   const result = useAnalysisStore((s) => s.result);
   const pieceSet = useBoardUiStore((s) => s.pieceSet);
+  // While a game against the engine is on (or just ended) the clocks are the game's own, live ones.
+  const livePlay = usePlayStore((s) => s.mode === "play" && s.phase !== "setup");
 
   const name = playerName(headers, color);
   const rating = playerRating(headers, color);
@@ -90,10 +94,14 @@ export function PlayerRow({ color }: { color: "w" | "b" }) {
             {accuracy.toFixed(1)}%
           </span>
         )}
-        {seconds !== null && (
-          <span className={`clock${toMove ? " on" : ""}`} title="Sisa waktu">
-            {formatClock(seconds)}
-          </span>
+        {livePlay ? (
+          <PlayClock color={color} />
+        ) : (
+          seconds !== null && (
+            <span className={`clock${toMove ? " on" : ""}`} title="Sisa waktu">
+              {formatClock(seconds)}
+            </span>
+          )
         )}
       </div>
     </div>

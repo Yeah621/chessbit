@@ -2,6 +2,7 @@
 
 import { Icon } from "@/components/icons";
 import { useBoardUiStore } from "@/lib/chess/board-ui-store";
+import { usePlayStore } from "@/lib/play/play-store";
 import { runControl, useLineEnds, type ControlKey } from "./playback-actions";
 
 /** Each control, its label, and the keyboard shortcut shown in its tooltip. */
@@ -17,13 +18,14 @@ const CONTROLS: ReadonlyArray<{ key: ControlKey; label: string; shortcut: string
 export function BoardControls() {
   const playing = useBoardUiStore((s) => s.playing);
   const { atStart, atEnd, moveCount } = useLineEnds();
+  const locked = usePlayStore((s) => s.mode === "play" && s.phase === "playing");
 
   const disabled: Record<ControlKey, boolean> = {
-    first: atStart,
-    prev: atStart,
-    play: moveCount === 0,
-    next: atEnd,
-    last: atEnd,
+    first: atStart || locked,
+    prev: atStart || locked,
+    play: moveCount === 0 || locked,
+    next: atEnd || locked,
+    last: atEnd || locked,
     flip: false,
   };
 

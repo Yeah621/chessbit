@@ -881,6 +881,38 @@ next time an engine starts, so the menu offers "Terapkan (muat ulang)".
   `stockfish-client.ts`. The analysis numbers shift with the engine: Penuh at the same depth is a better
   opinion than Lite, so labels can differ between the two on close calls.
 
+## Saved reviews, mistake training, opening explorer and tablebase
+
+**Saved across refreshes** (`lib/persist/`, wired by `components/analysis-persistence.tsx`): the finished review of the last 20 games is kept in the browser's IndexedDB, keyed by a fingerprint of the start position and the moves, so loading the same game again brings the review back instead of re-running it. The game that was on the board is restored after a refresh. A review is stored only when every ply has its verdict, and restored only when the stored moves match the game exactly. Games being played against the engine are never saved.
+
+**Latihan tab** (`lib/training/`, `components/board/training-tab.tsx`): "learn from your mistakes". Pick a side; each of that side's blunders, mistakes and misses (optionally inaccuracies) becomes a question. The board opens on the position before the move; play a better move. The engine's first choice and any other stored line within 3 win-% of it count as right, so an equally good alternative is not marked wrong. A wrong try puts the board back; a hint tints the piece, a second shows the move. While a question waits, the live engine's arrows are hidden so they cannot give it away. Answers are judged from the lines stored in the review (MultiPV 2), so a good move the engine did not list can be marked wrong — "Lihat jawaban" shows what it preferred.
+
+**Database tab** (`components/board/database-tab.tsx`): the Lichess opening explorer (masters or Lichess games; clicking a move plays it as a side line) and, with seven pieces or fewer and no castling rights, the endgame tablebase. Both go through server routes (`app/api/explorer`, `app/api/tablebase`) so the browser's requests stay same-origin under the cross-origin-isolation headers, and repeated lookups are cached.
+
+- **The explorer needs a token.** Lichess stopped answering anonymous explorer requests. Create a personal access token (no scopes) at <https://lichess.org/account/oauth/token> and set `LICHESS_API_TOKEN` (`.env.local`, or Vercel → Settings → Environment Variables, then redeploy). It stays on the server. Without it the explorer section explains this and the tablebase still works (it needs no token).
+- The tablebase's per-move result is given for the side that *answers*; the panel mirrors it so each move reads from the mover's side (a "loss" for the answerer is a win for you).
+- Not wired into move classification: the review's labels still come from the engine alone.
+
+## Local engines (.exe) through a bridge
+
+Analysis and the opponent in Main can run on a native UCI engine instead of the browser's WASM Stockfish: Stockfish 19, Reckless, your own — whatever you list. A page cannot start an `.exe`, so a small Node script (`bridge/bridge.mjs`, `npm run bridge`) on your PC runs the engines you list in `bridge/engines.json` and relays UCI text over a WebSocket on `127.0.0.1`. Setup for Windows is in [bridge/README.md](bridge/README.md).
+
+- `StockfishClient` talks UCI through an `EngineTransport` (`lib/engine/engine-transport.ts`): a Worker for WASM, `BridgeTransport` (`bridge-transport.ts`) for a local engine. Nothing above the client (review, Deep Search, live panel, what-if lines, Main, Latihan) knows the difference. `new StockfishClient("analysis" | "play")` picks the engine chosen for that purpose in the settings.
+- **Fallback, always:** if the bridge is not running, the engine id is not in its list, or the handshake fails, the client boots the browser's Stockfish. If the connection drops mid-session, what was waiting fails with a clear message ("Koneksi ke engine lokal terputus.") and the next use starts afresh (falling back if need be) instead of hanging.
+- **Reviews are keyed by engine** (`gameFingerprint(..., engineKey)`): a review made with one engine is never offered for another. Reviews saved before this existed are the browser engine's and stay valid.
+- **Capabilities** come from the bridge's probe at start-up: an opponent without `UCI_Elo` offers only the Maksimum level, one with it has the level's rating clamped to its range. The finished game's PGN names the engine that really played.
+- **Security:** the bridge listens on 127.0.0.1 only, accepts only the `allowedOrigins` you list and localhost Host headers, takes engine *ids* (never paths) from the page, lets through only plain UCI commands, and refuses `setoption` names that point at files or folders (set those in `engines.json`). It caps concurrent engines.
+- Score scale: move labels and accuracy use a win-% curve fitted to Stockfish's centipawns, so another engine's review can differ and is not comparable.
+
+## Importing PGNs from the web (what is repaired, what is refused)
+
+`loadPgn` no longer hands the text to chess.js as it is (`lib/chess/pgn-normalize.ts`). PGN copied from an article, a broadcast page or a database viewer often is not strict PGN, and chess.js refuses it whole. Now:
+
+- **Repaired silently:** figurine pieces (♘f3), `½-½` and long dashes in results and castling (`1–0`, `O–O`), `e.p.`, evaluation symbols (`⩲ ∞ +-`), a unicode ellipsis, nested braces in comments, `;` comments, BOM / CRLF / non-breaking spaces, and broken header tags (unquoted, stray quotes — or dropped, since no tag is needed to analyse a game).
+- **Several games in one text:** the first loads, a note says so, and the import sheet lists the games to pick from.
+- **A bad or unreadable move mid-game** (a typo, a null move `--`): the game loads up to it and a dismissible note says where it was cut. A first move that is illegal is still an error.
+- **Variants** (Chess960, Crazyhouse, …) are refused with a clear message — chess.js and the engine play standard chess only. Account imports leave variant games out of the list (Chess.com's `rules` field; Lichess's `perfType` filter plus a check on `variant`).
+
 ## Piece set
 
 Ships with **cburnett** (Lichess/Chessground's default, and Wikipedia's)
@@ -897,6 +929,10 @@ needed, since `pieces.tsx` sizes whatever it's given at ~100% of the
 square rather than assuming particular artwork proportions.
 
 ## What wasn't (and couldn't be) verified here
+
+- **Local engines:** the bridge was tested against a fake UCI engine and against the real Stockfish 19 run under Node (origin and host checks, command filter, option order, process cleanup, concurrency cap, the client's local path, fallback and mid-session loss). Not run: a Windows `.exe`, Reckless or a home-made engine, a browser's WebSocket to `127.0.0.1` from an HTTPS page (Chrome/Firefox allow it; Safari blocks it — not tried), and the settings panel's layout.
+
+- **Saved reviews, mistake training, explorer and tablebase** were verified headlessly only: the stores and pure logic against the real game and analysis stores, the two API routes against a mocked `fetch`, and the pages and routes on a dev server. There was no browser (IndexedDB itself, the board interactions of the Latihan tab, the new tabs' layout on a phone) and no route to Lichess (the explorer's and tablebase's live responses — their parsers follow the documented JSON). Try them once in a browser after deploying.
 
 No network access for *running* anything in this sandbox means no `npm
 install`, so nothing here has actually been executed — no dev server, no

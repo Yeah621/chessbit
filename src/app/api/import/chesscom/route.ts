@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isStandardChessComGame } from "@/lib/import/standard";
 import type { ImportedGame } from "@/lib/import/types";
 
 export const dynamic = "force-dynamic";
@@ -68,6 +69,8 @@ export async function GET(request: NextRequest) {
       for (const raw of monthGames) {
         if (games.length >= MAX_GAMES) break;
         const g = raw as Record<string, unknown>;
+        // Chess960, bughouse, crazyhouse… cannot be analysed, so they are left out of the list.
+        if (!isStandardChessComGame(g)) continue;
         const pgn = typeof g.pgn === "string" ? g.pgn : null;
         if (!pgn) continue;
 
